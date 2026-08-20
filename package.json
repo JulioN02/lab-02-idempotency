@@ -1,0 +1,32 @@
+{
+  "name": "lab-02-idempotency",
+  "version": "1.0.0",
+  "description": "LAB-02 — Idempotency experiment: exactly-once payments under PostgreSQL (naive vs idempotency-key UNIQUE vs payload conflict vs concurrent duplicates vs retry-after-failure).",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "exp:naive": "node src/exp-01-naive.ts",
+    "exp:key": "node src/exp-02-key.ts",
+    "exp:conflict": "node src/exp-03-conflict.ts",
+    "exp:concurrent": "node src/exp-04-concurrent.ts",
+    "exp:retry": "node src/exp-05-retry.ts",
+    "evidence": "npm run exp:naive > docs/output-01-naive.txt && npm run exp:key > docs/output-02-key.txt && npm run exp:conflict > docs/output-03-conflict.txt && npm run exp:concurrent > docs/output-04-concurrent.txt && npm run exp:retry > docs/output-05-retry.txt && npm test > docs/output-test.txt",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:setup": "node src/setup.ts",
+    "db:reset": "node src/setup.ts --fresh"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "@types/pg": "^8.15.4",
+    "typescript": "^5.9.3"
+  }
+}

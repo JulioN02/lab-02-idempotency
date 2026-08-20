@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+docs/output-*.txt
+pgdata/
+# Portafolio/Notion — no se versiona en el repo publico
+docs/LAB-02-notion.md
