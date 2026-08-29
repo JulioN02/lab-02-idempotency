@@ -3,6 +3,7 @@
 Laboratorio de ingeniería que demuestra cómo hacer que una operación de pago se ejecute **exactamente una vez** aunque el mismo `POST /payments` llegue varias veces (doble clic, reintento de la red, webhook duplicado). La narrativa completa está en `docs/LAB-02-notion.md` y en el dashboard; este README es la documentación técnica del repo con esa misma estructura narrativa y los resultados medidos reales.
 
 **Estado: ✅ COMPLETO** — código, evidencia real, tests e invariante verificados y documentados.
+**Repositorio**: [github.com/JulioN02/lab-02-idempotency](https://github.com/JulioN02/lab-02-idempotency)
 
 ---
 
