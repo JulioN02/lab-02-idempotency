@@ -1,0 +1,1949 @@
+<!DOCTYPE html>
+<!--
+  LAB-02 · Idempotencia en PostgreSQL — Interactive Dashboard (GitHub Pages main page)
+  Single-file HTML/CSS/JS showcase (no dependencies, no build, offline, no network).
+  UI language: Spanish (neutral). Code comments: English.
+  Reader journey: portfolio blog (concept) -> this dashboard (experiment overview)
+  -> README (technical guide & reproduction).
+  Structure: 00 mirada -> 01 problema (naive) -> 02 solucion (Idempotency-Key + UNIQUE)
+  -> 03 arbitro (UNIQUE vs SELECT previo, REPEATABLE READ) -> 04 situaciones cubiertas
+  -> 05 resultados medidos (tabla + barras) -> 06 conclusion y aplicacion
+  -> 07 como acceder y reproducir -> footer "Sobre el laboratorio".
+  The simulation engine (solRunners) is the same as the original dashboard.
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LAB-02 · Idempotencia en PostgreSQL</title>
+<style>
+  /* ================= TOKENS ================= */
+  :root {
+    --bg: #0f1115;
+    --bg-soft: #171a21;
+    --bg-card: #1b1e26;
+    --bg-code: #0b0d12;
+    --line: #262b36;
+    --line-strong: #333a48;
+
+    --tx: #e8eaf0;
+    --tx-dim: #a2a8b6;
+    --tx-faint: #6b7280;
+
+    --accent: #8b5cf6;
+    --accent-2: #22d3ee;
+
+    --good-ink: #34d399;
+    --good-bg: rgba(52, 211, 153, .12);
+    --bad-ink: #f87171;
+    --bad-bg: rgba(248, 113, 113, .12);
+    --warn-ink: #fbbf24;
+    --warn-bg: rgba(251, 191, 36, .12);
+    --info-ink: #38bdf8;
+    --info-bg: rgba(56, 189, 248, .12);
+
+    --radius: 12px;
+    --radius-2: 8px;
+    --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  /* ================= BASE ================= */
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 85% -10%, rgba(139, 92, 246, .12), transparent 60%),
+                radial-gradient(900px 500px at 8% -5%, rgba(34, 211, 238, .08), transparent 55%),
+                var(--bg);
+    color: var(--tx);
+    font-family: var(--font);
+    line-height: 1.55;
+  }
+  a { color: var(--accent-2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+
+  /* ================= HEADER ================= */
+  .hero {
+    padding: 88px 0 56px;
+    border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(700px 260px at 18% 8%, rgba(34, 211, 238, .10), transparent 65%),
+      radial-gradient(700px 300px at 80% 15%, rgba(139, 92, 246, .14), transparent 65%);
+  }
+  .hero h1 {
+    font-size: clamp(1.9rem, 4.4vw, 2.9rem);
+    margin: 22px 0 18px;
+    letter-spacing: -0.02em;
+    line-height: 1.08;
+  }
+  .hero .accent {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero .tag {
+    font-size: .78rem;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--accent-2);
+    font-weight: 600;
+  }
+  .hero .sub { color: var(--tx-dim); max-width: 860px; font-size: 1.02rem; }
+  .hero .sub b { color: var(--tx); }
+  .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 26px; }
+  .chip {
+    font-size: .8rem;
+    color: var(--tx-dim);
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    padding: 6px 12px;
+    border-radius: 999px;
+  }
+  .chip b { color: var(--tx); font-weight: 600; }
+
+  .banner {
+    display: flex; align-items: flex-start; gap: 12px; margin-top: 22px;
+    background: rgba(34, 211, 238, .08); border: 1px solid rgba(34, 211, 238, .3);
+    border-radius: var(--radius); padding: 12px 16px;
+    font-size: .86rem; color: var(--tx-dim);
+  }
+  .banner .banner-icon { font-size: 1rem; line-height: 1.4; }
+  .banner p { margin: 0; }
+  .banner b { color: var(--tx); }
+  .banner a { color: var(--accent-2); }
+
+  /* ================= SECTION H2 / HEADINGS ================= */
+  section { padding: 62px 0 20px; }
+  .h2, section h2 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: clamp(1.35rem, 2.6vw, 1.75rem);
+    margin: 0 0 14px;
+    letter-spacing: -0.015em;
+  }
+  section h2 .num {
+    font-family: var(--mono);
+    font-size: .72em;
+    color: var(--accent-2);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    padding: 2px 9px;
+    background: var(--bg-card);
+  }
+  .lede { color: var(--tx-dim); max-width: 900px; margin: 4px 0 18px; }
+  .lede b, .lede code { color: var(--tx); }
+  .lede code, table code, li code {
+    font-family: var(--mono);
+    font-size: .86em;
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 6px;
+  }
+
+  /* ================= CARDS ================= */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+  }
+  .card h3 { margin: 0 0 12px; font-size: 1.02rem; letter-spacing: -0.01em; }
+  .cmp-grid, .arbiter-grid { display: grid; gap: 22px; }
+  .cmp-grid { grid-template-columns: 1fr 1fr; }
+  .arbiter-grid { grid-template-columns: 1.15fr .85fr; }
+
+  @media (max-width: 900px) {
+    .cmp-grid, .arbiter-grid { grid-template-columns: 1fr; }
+  }
+
+  /* ================= PROBLEMA METERS / FLOW ================= */
+  .pay-meter {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius-2);
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    margin-bottom: 16px;
+  }
+  .pay-val {
+    font-family: var(--mono);
+    font-size: 2.1rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .pay-val.bad { color: var(--bad-ink); }
+  .pay-val.ok  { color: var(--good-ink); }
+  .pay-label { color: var(--tx-dim); font-size: .9rem; }
+
+  .flow { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
+  .fl-row {
+    display: grid;
+    grid-template-columns: 96px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: .78rem;
+  }
+  .fl-actor { color: var(--tx-faint); display: flex; flex-direction: column; }
+  .fl-actor b { color: var(--tx-dim); font-size: .8rem; }
+  .fl-msg { color: var(--tx-dim); }
+  .fl-msg.red { color: var(--bad-ink); }
+  .fl-msg.violet { color: var(--accent); }
+  .fl-dbg {
+    color: var(--tx-dim);
+    padding: 4px 9px;
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .fl-dbg b { color: var(--tx); }
+
+  /* ================= STEP FLOW ================= */
+  .step-flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .step {
+    font-size: .76rem;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    color: var(--tx-dim);
+    background: var(--bg-soft);
+  }
+  .step.conflict { color: var(--bad-ink); border-color: rgba(248,113,113,.45); background: var(--bad-bg); }
+  .step.win      { color: var(--good-ink); border-color: rgba(52,211,153,.45); background: var(--good-bg); }
+  .step.replay   { color: var(--info-ink); border-color: rgba(56,189,248,.45); background: var(--info-bg); }
+  .step.block    { color: var(--warn-ink); border-color: rgba(251,191,36,.45); background: var(--warn-bg); }
+  .arrow { color: var(--tx-faint); }
+
+  /* ================= CODE ================= */
+  .mini-code, .code-view {
+    font-family: var(--mono);
+    font-size: .8rem;
+    line-height: 1.65;
+    background: var(--bg-code);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-2);
+    overflow-x: auto;
+  }
+  .mini-code {
+    padding: 16px 18px;
+    color: var(--tx-dim);
+    margin: 0 0 14px;
+  }
+  .mini-code .v { color: var(--accent-2); font-weight: 600; }
+  .mini-code .cm { color: var(--tx-faint); }
+
+  /* ================= SOLUTIONS (EXPERIMENTS) ================= */
+  .solution {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(255,255,255,.015), transparent 30%), var(--bg-card);
+    padding: 24px;
+    margin: 28px 0;
+  }
+  .sol-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 18px;
+    margin-bottom: 6px;
+  }
+  .sol-head h3 {
+    margin: 0 0 8px;
+    font-size: 1.14rem;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .sol-num {
+    display: inline-flex;
+    width: 30px; height: 30px;
+    align-items: center; justify-content: center;
+    border-radius: 8px;
+    background: rgba(139, 92, 246, .16);
+    border: 1px solid rgba(139, 92, 246, .35);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: .9rem;
+    font-weight: 700;
+  }
+  .sol-tag { font-size: .74rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+  .sol-tag.bad  { color: var(--bad-ink);  background: var(--bad-bg);  border: 1px solid rgba(248,113,113,.3); }
+  .sol-tag.good { color: var(--good-ink); background: var(--good-bg); border: 1px solid rgba(52,211,153,.3); }
+  .sol-desc { color: var(--tx-dim); font-size: .94rem; max-width: 820px; margin: 0; }
+  .sol-desc code { color: var(--tx); }
+  .sol-result {
+    font-size: .8rem;
+    color: var(--tx-faint);
+    text-align: right;
+    min-width: 210px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sol-result b { color: var(--good-ink); font-size: .98rem; font-weight: 600; }
+
+  .cols-2 + .sol-result { order: 9; }
+
+  @media (max-width: 860px) { .sol-head { flex-direction: column; } .sol-result { text-align: left; } }
+
+  .sol-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-top: 16px;
+  }
+  @media (max-width: 900px) { .sol-grid { grid-template-columns: 1fr; } }
+
+  /* code tabs + lines */
+  .code-tabs { display: flex; gap: 8px; margin-bottom: 8px; }
+  .tab-btn {
+    font-size: .76rem;
+    font-family: var(--mono);
+    color: var(--tx-dim);
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    padding: 5px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .tab-btn:hover { color: var(--tx); border-color: var(--line-strong); }
+  .tab-btn.active {
+    color: var(--accent-2);
+    background: rgba(34, 211, 238, .08);
+    border-color: rgba(34, 211, 238, .35);
+  }
+  .code-view { padding: 8px 0; }
+  .cline {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    padding: 1px 14px;
+  }
+  .cline .ln {
+    color: var(--tx-faint);
+    text-align: right;
+    user-select: none;
+    padding-right: 12px;
+    font-size: .74rem;
+    line-height: 1.7;
+  }
+  .cline .tx { color: var(--tx-dim); white-space: pre-wrap; }
+  .cline .cm { color: var(--tx-faint); }
+  .cline .v { color: var(--accent-2); font-weight: 600; }
+  /* active code line (simulación) */
+  .cline.run {
+    background: rgba(139, 92, 246, .10);
+    outline: 1px solid rgba(139, 92, 246, .35);
+    border-radius: 4px;
+  }
+  .cline.run .tx, .cline.run .cm { color: var(--tx); }
+  .cline.win  { background: rgba(52, 211, 153, .10); }
+  .cline.win .tx { color: var(--good-ink); }
+  .cline.lose .tx { color: var(--bad-ink); }
+
+  /* sim */
+  .sol-sim {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-soft);
+    padding: 16px;
+  }
+  .sim-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .stat {
+    flex: 1;
+    min-width: 86px;
+    background: var(--bg-code);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .stat .k { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: var(--tx-faint); }
+  .stat .v {
+    font-family: var(--mono);
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin-top: 2px;
+  }
+  .v.good { color: var(--good-ink); }
+  .v.bad  { color: var(--bad-ink); }
+  .v.info { color: var(--info-ink); }
+  .v.warn { color: var(--warn-ink); }
+
+  /* request grid */
+  .req-grid { display: grid; gap: 6px; margin-bottom: 12px; }
+  .req-grid.cols-2 { grid-template-columns: 1fr 1fr; }
+  .req-grid.cols-5 { grid-template-columns: repeat(5, 1fr); }
+  .req-grid.small .r { padding: 12px; }
+  .r {
+    background: var(--bg-card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 12px;
+    font-size: .76rem;
+    color: var(--tx-faint);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 74px;
+    transition: border-color .2s, background .2s;
+  }
+  .r .r-title { font-family: var(--mono); color: var(--tx-dim); font-weight: 600; }
+  .r .r-line { font-family: var(--mono); font-size: .72rem; }
+  .r.waiting  { border-color: var(--line-strong); }
+  .r.running  { border-color: var(--accent); background: rgba(139,92,246,.10); }
+  .r.win      { border-color: var(--good-ink); background: var(--good-bg); }
+  .r.win .r-title, .r.win .r-line { color: var(--good-ink); }
+  .r.lose     { border-color: var(--info-ink); background: var(--info-bg); }
+  .r.lose .r-title, .r.lose .r-line { color: var(--info-ink); }
+  .r.crash    { border-color: var(--bad-ink); background: var(--bad-bg); }
+  .r.crash .r-title, .r.crash .r-line { color: var(--bad-ink); }
+  .r.conflict { border-color: var(--warn-ink); background: var(--warn-bg); }
+  .r.conflict .r-title, .r.conflict .r-line { color: var(--warn-ink); }
+
+  .sim-txt { font-size: .8rem; color: var(--tx-dim); margin: 10px 0; min-height: 20px; }
+  .sim-txt b { color: var(--accent-2); }
+
+  .btn-play {
+    width: 100%;
+    padding: 10px 14px;
+    font-family: var(--font);
+    font-size: .86rem;
+    font-weight: 600;
+    color: #fff;
+    background: linear-gradient(90deg, var(--accent), #7c3aed);
+    border: 1px solid rgba(139, 92, 246, .5);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: filter .15s, transform .05s;
+  }
+  .btn-play:hover { filter: brightness(1.12); }
+  .btn-play:active { transform: translateY(1px); }
+  .btn-play:disabled { opacity: .5; cursor: default; }
+
+  /* steps list */
+  .sol-steps { margin: 16px 0 0; padding-left: 20px; color: var(--tx-dim); font-size: .9rem; }
+  .sol-steps li { margin-bottom: 5px; }
+  .sol-steps li::marker { color: var(--accent); font-weight: 700; }
+  .sol-steps code { color: var(--tx); }
+
+  /* verdict banner (after run) */
+  .sol-verdict {
+    margin-top: 14px;
+    padding: 11px 14px;
+    border-radius: 8px;
+    font-size: .9rem;
+    font-weight: 600;
+  }
+  .sol-verdict.good { color: var(--good-ink); background: var(--good-bg); border: 1px solid rgba(52,211,153,.35); }
+  .sol-verdict.bad  { color: var(--bad-ink);  background: var(--bad-bg);  border: 1px solid rgba(248,113,113,.35); }
+  .sol-verdict.warn { color: var(--warn-ink); background: var(--warn-bg); border: 1px solid rgba(251,191,36,.35); }
+  .sol-verdict .sub { display: block; font-weight: 400; margin-top: 3px; font-size: .8rem; }
+
+  /* ================= TABLAS ================= */
+  table.keys {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .8rem;
+    font-family: var(--mono);
+  }
+  table.keys th {
+    text-align: left;
+    color: var(--tx-faint);
+    font-weight: 600;
+    font-size: .7rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    border-bottom: 1px solid var(--line-strong);
+    padding: 7px 9px;
+  }
+  table.keys td {
+    border-bottom: 1px solid var(--line);
+    padding: 9px;
+    color: var(--tx-dim);
+  }
+  table.keys td.k { color: var(--accent-2); }
+  table.keys td.num { text-align: right; white-space: nowrap; }
+  table.keys .tag { font-family: var(--font); }
+  .tag {
+    font-size: .7rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--good-bg);
+    color: var(--good-ink);
+    border: 1px solid rgba(52,211,153,.3);
+  }
+  .tag.bad  { color: var(--bad-ink);  background: var(--bad-bg);  border-color: rgba(248,113,113,.3); }
+  .tag.warn { color: var(--warn-ink); background: var(--warn-bg); border-color: rgba(251,191,36,.3); }
+  .tag.info { color: var(--info-ink); background: var(--info-bg); border-color: rgba(56,189,248,.3); }
+
+  /* evidence table (Resultados medidos) */
+  table.evidence {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .8rem;
+    font-family: var(--mono);
+  }
+  table.evidence th {
+    text-align: left;
+    color: var(--tx-faint);
+    font-weight: 600;
+    font-size: .68rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    border-bottom: 1px solid var(--line-strong);
+    padding: 7px 9px;
+  }
+  table.evidence td {
+    border-bottom: 1px solid var(--line);
+    padding: 8px 9px;
+    color: var(--tx-dim);
+  }
+  table.evidence td b { color: var(--tx); font-weight: 600; }
+  table.evidence .tag { font-family: var(--font); font-size: .68rem; }
+  table.evidence tr:last-child td { border-bottom: none; }
+
+  /* mini chip inside narrative text */
+  .verdict-chip {
+    font-size: .8rem;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .verdict-chip.bad  { color: var(--bad-ink);  background: var(--bad-bg);  border: 1px solid rgba(248,113,113,.35); }
+  .verdict-chip.good { color: var(--good-ink); background: var(--good-bg); border: 1px solid rgba(52,211,153,.35); }
+
+  /* ================= NARRATIVE EXTRAS ================= */
+  .callout, .insight {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-2);
+    padding: 13px 16px;
+    margin: 16px 0 4px;
+    font-size: .92rem;
+    color: var(--tx-dim);
+    background: var(--bg-card);
+  }
+  .callout { border-left: 3px solid var(--accent-2); }
+  .callout b, .callout code { color: var(--tx); }
+  .insight {
+    border-left: 3px solid var(--accent);
+    background: linear-gradient(180deg, rgba(139, 92, 246, .08), transparent), var(--bg-card);
+  }
+  .insight b { color: var(--accent-2); }
+  .insight .insight-tag {
+    display: inline-block;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 5px;
+  }
+  .sol-num.k      { background: rgba(248, 113, 113, .18); border-color: rgba(248,113,113,.45); color: var(--bad-ink); }
+  .sol-num.o      { background: rgba(52, 211, 153, .18);  border-color: rgba(52,211,153,.45);  color: var(--good-ink); }
+  .sol-num.mono   { background: rgba(56, 189, 248, .18);  border-color: rgba(56,189,248,.45);  color: var(--info-ink); font-size: .74rem; }
+
+  /* ================= EXPERIMENTO (00) ================= */
+  .exp-flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+  @media (max-width: 860px) { .exp-flow { grid-template-columns: 1fr; } }
+  .exp-step {
+    background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .exp-step .exp-k {
+    font-family: var(--mono); font-size: .68rem; color: var(--accent-2);
+    text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px;
+  }
+  .exp-step h4 { font-size: .95rem; margin: 0 0 6px; }
+  .exp-step p { font-size: .82rem; color: var(--tx-dim); line-height: 1.6; margin: 0; }
+  .exp-step p b { color: var(--tx); }
+  .exp-note { margin-top: 18px; }
+  .exp-flow code, .exp-note code, .sim-guide code, .howto code { font-family: var(--mono); font-size: .9em; color: var(--accent-2); }
+
+  /* ================= RESULTADOS: BARRAS ================= */
+  .howto {
+    background: rgba(34, 211, 238, .08); border: 1px solid rgba(34, 211, 238, .3);
+    border-radius: var(--radius-2); padding: 12px 16px;
+    font-size: .84rem; color: var(--tx-dim); margin-bottom: 18px;
+  }
+  .howto b { color: var(--tx); }
+
+  .bars { margin-top: 18px; display: grid; gap: 12px; }
+  .bar-row { display: grid; grid-template-columns: 170px 1fr 190px; gap: 12px; align-items: center; }
+  @media (max-width: 720px) { .bar-row { grid-template-columns: 110px 1fr 120px; } }
+  .bar-label { font-family: var(--mono); font-size: .72rem; color: var(--tx-dim); text-align: right; }
+  .bar-track { height: 22px; background: var(--bg-code); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; width: 0; transition: width .9s cubic-bezier(.22,.61,.36,1); }
+  .bar-fill.good { background: linear-gradient(90deg, rgba(52,211,153,.55), var(--good-ink)); }
+  .bar-fill.bad  { background: linear-gradient(90deg, rgba(248,113,113,.55), var(--bad-ink)); }
+  .bar-fill.warn { background: linear-gradient(90deg, var(--warn-ink), #e3b341); }
+  .bar-val { font-family: var(--mono); font-size: .74rem; color: var(--tx); }
+
+  /* ================= CONCLUSIÓN ================= */
+  .takeaway-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .takeaway {
+    background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px;
+  }
+  .takeaway .icon { font-size: 1.2rem; margin-bottom: 8px; }
+  .takeaway h4 { font-size: .92rem; margin: 0 0 6px; }
+  .takeaway p { font-size: .84rem; color: var(--tx-dim); margin: 0 0 6px; line-height: 1.55; }
+  .takeaway p:last-child { margin-bottom: 0; }
+  .takeaway p b { color: var(--tx); }
+  .takeaway code { font-family: var(--mono); font-size: .9em; color: var(--accent-2); }
+  .takeaway ul { margin: 6px 0 0; padding-left: 16px; font-size: .84rem; color: var(--tx-dim); }
+  .takeaway ul b { color: var(--tx); }
+
+  .lesson {
+    border: 1px solid rgba(34, 211, 238, .35);
+    background: linear-gradient(90deg, rgba(34, 211, 238, .12), rgba(34, 211, 238, .04));
+    border-radius: var(--radius);
+    padding: 18px 22px; margin-top: 20px;
+    font-family: var(--mono); font-size: .92rem; color: var(--tx); font-weight: 700;
+    text-align: center;
+  }
+  .lesson .lab {
+    display: block; font-family: var(--font); font-size: .68rem; font-weight: 600;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--accent-2); margin-bottom: 6px;
+  }
+
+  table.when { width: 100%; border-collapse: collapse; font-size: .84rem; margin-top: 20px; }
+  table.when th {
+    text-align: left; color: var(--tx-faint); font-weight: 600; font-size: .68rem;
+    text-transform: uppercase; letter-spacing: .05em;
+    border-bottom: 1px solid var(--line-strong); padding: 7px 9px;
+  }
+  table.when td { border-bottom: 1px solid var(--line); padding: 8px 9px; color: var(--tx-dim); }
+  table.when tr:last-child td { border-bottom: none; }
+  table.when td b { color: var(--tx); }
+  table.when td code { font-family: var(--mono); font-size: .9em; color: var(--accent-2); }
+
+  .quote {
+    border-left: 3px solid var(--accent);
+    background: rgba(139, 92, 246, .06); border-radius: 0 var(--radius-2) var(--radius-2) 0;
+    padding: 14px 18px; margin-top: 18px;
+    font-size: .88rem; color: var(--tx-dim);
+  }
+  .quote b { color: var(--tx); }
+  .quote a { color: var(--accent-2); }
+
+  /* ================= ACCESO (07) ================= */
+  #acceso h3 { font-size: .98rem; font-weight: 800; letter-spacing: -.01em; margin: 26px 0 10px; }
+  #acceso table.evidence td code, #acceso .sim-guide code { font-family: var(--mono); font-size: .9em; color: var(--accent-2); }
+
+  .sim-guide ul { list-style: none; display: grid; gap: 8px; padding: 0; margin: 10px 0 0; }
+  .sim-guide li {
+    position: relative; padding: 9px 12px 9px 30px;
+    font-size: .82rem; color: var(--tx-dim); line-height: 1.55;
+    background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius-2);
+  }
+  .sim-guide li::before {
+    content: "→"; position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+    color: var(--accent-2); font-family: var(--mono); font-size: .72rem;
+  }
+  .sim-guide li b { color: var(--tx); }
+
+  /* ================= FOOTER ================= */
+  footer { padding: 40px 0 56px; }
+  footer h2 { font-size: 1.05rem; font-weight: 700; letter-spacing: -.01em; margin: 0 0 12px; }
+  footer p { color: var(--tx-dim); font-size: .86rem; max-width: 760px; margin: 0 0 10px; }
+  footer p b { color: var(--tx); }
+  footer .links { display: grid; gap: 8px; margin: 16px 0; }
+  footer .link {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius-2);
+    padding: 11px 16px; font-size: .84rem; color: var(--tx);
+  }
+  footer .link .lab {
+    font-family: var(--mono); font-size: .64rem; color: var(--tx-faint);
+    text-transform: uppercase; letter-spacing: .08em; width: 220px; flex-shrink: 0;
+  }
+  footer .link a { font-family: var(--mono); font-size: .74rem; color: var(--accent-2); }
+  footer .note { color: var(--tx-faint); font-size: .72rem; margin-top: 18px; }
+
+  @media print {
+    body { background: #fff; color: #111; }
+    .card, .solution, .takeaway, .link { background: #fff; border-color: #ccc; }
+    .btn-play, .sim-stats, .sim-status { display: none; }
+  }
+</style>
+</head>
+<body>
+<!-- ================= HEADER / HERO ================= -->
+<header class="hero">
+  <div class="wrap">
+    <span class="tag">● Laboratorio de Ingeniería · Temporada 1</span>
+    <h1>LAB-02 · <span class="accent">Idempotencia</span> en PostgreSQL</h1>
+    <p class="sub">
+      Un cliente toca "Pagar" una vez pero la operación llega dos veces: doble clic, reintento de la
+      red o un webhook duplicado. Este dashboard narra el laboratorio completo: el <b>doble cargo</b>
+      sin protección (🧨), la <b>Idempotency-Key</b> que lo vuelve un único cargo (🔑), la constraint
+      <b>UNIQUE</b> como <b>árbitro</b>, y las 3 <b>situaciones a tener en cuenta</b> (conflicto 409,
+      carrera de 5 sesiones, crash + reintento) — cada una con código real y una simulación que corre a la par.
+    </p>
+    <div class="banner">
+      <span class="banner-icon">📌</span>
+      <p>
+        <b>Explicación general del experimento.</b> La guía técnica y la reproducción completa
+        (requisitos, arquitectura, comandos y evidencia) viven en el
+        <a href="https://github.com/JulioN02/lab-02-idempotency#readme">README del repositorio</a>.
+        Puedes explorar el <a href="https://github.com/JulioN02/lab-02-idempotency">repositorio en GitHub</a>.
+      </p>
+    </div>
+    <div class="chips">
+      <span class="chip">Stack: <b>Node 26 · TS nativo · pg</b></span>
+      <span class="chip">DB: <b>PostgreSQL 16 · Docker lab-02-pg</b></span>
+      <span class="chip">Árbitro: <b>UNIQUE (idempotency_keys)</b></span>
+      <span class="chip">Bases: <b>lab_idempotency_*</b></span>
+      <span class="chip">Evidencia: <b>real, capturada</b></span>
+    </div>
+  </div>
+</header>
+
+<!-- ================= 00 · EL EXPERIMENTO EN UNA MIRADA ================= -->
+<section id="experimento">
+  <div class="wrap">
+    <h2><span class="num">00</span> El experimento en una mirada</h2>
+    <p class="lede">
+      De qué trata este laboratorio: reproducir un <b>doble cargo real</b> — un cliente toca
+      <b>"Pagar"</b> una sola vez pero la misma operación llega al servidor varias veces — y comparar
+      <b>5 estrategias</b> para garantizar que cada operación termine en <b>exactamente 1 cargo</b>.
+    </p>
+
+    <div class="exp-flow">
+      <div class="exp-step">
+        <div class="exp-k">Paso 1 · Escenario</div>
+        <h4>1 operación, N envíos</h4>
+        <p>Un pedido de <b>$100</b> que llega varias veces: doble clic con la red lenta, un retry HTTP
+        o un webhook de pagos duplicado. Sin protección, el servidor procesa cada copia como una
+        compra nueva.</p>
+      </div>
+      <div class="exp-step">
+        <div class="exp-k">Paso 2 · Ejecución</div>
+        <h4>5 experimentos · sesiones reales</h4>
+        <p>Cada request es una <b>sesión PostgreSQL independiente</b> (<code>pg.Client</code>), como dos
+        procesos POSTeando a la vez. Cada estrategia corre en <b>su propia base</b>
+        (<code>lab_idempotency_*</code>), así las corridas nunca se contaminan.</p>
+      </div>
+      <div class="exp-step">
+        <div class="exp-k">Paso 3 · Medición</div>
+        <h4>Cargos, replays, 409, resumidos</h4>
+        <p>Se mide cuántos <b>cargos</b> quedaron (debe ser 1), cuántos <b>replays</b> reutilizaron la
+        respuesta, los <b>409</b> por payload cambiado y los <b>resumidos</b> tras un crash. Con eso,
+        cada estrategia recibe un <b>veredicto</b>.</p>
+      </div>
+    </div>
+
+    <div class="banner exp-note">
+      <span class="banner-icon">📊</span>
+      <p>
+        <b>Evidencia real, no inventada.</b> Todo lo que muestran las simulaciones y la tabla de
+        resultados proviene de <b>experimentos ejecutados contra PostgreSQL</b>: código real, corridas
+        medidas y salidas guardadas en <code>docs/output-*.txt</code>. Los números de esta página son
+        los que devolvieron esas corridas.
+      </p>
+    </div>
+
+    <div class="chips">
+      <span class="chip">Objetivo: <b>exactamente 1 cargo</b></span>
+      <span class="chip">Experimentos: <b>5</b></span>
+      <span class="chip">Configuración: <b>POST /payments · $100</b></span>
+      <span class="chip">Conexiones: <b>1 sesión por request</b></span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 01 · EL PROBLEMA ================= -->
+<section id="problema">
+  <div class="wrap">
+    <h2><span class="num">01</span> El problema: el doble cargo</h2>
+    <p class="lede">
+      Cuando un cliente toca <b>"Pagar"</b> un pedido pero la red es lenta y el usuario hace
+      <b>doble clic</b> para que el navegador lo reintente, o un <b>webhook de pagos</b> entrega la
+      misma notificación dos veces — la <b>misma operación llega al servidor varias veces</b>. Y el
+      servidor la procesa cada vez que llega:
+    </p>
+    <div class="callout">
+      <b>1.</b> <code>payment_id=1</code> · <code>$100</code> &nbsp;→&nbsp; <b>2.</b> <code>payment_id=2</code> · <code>$100</code>
+      &nbsp;&nbsp;—&nbsp; 🧨 <b>Sin protección → DOBLE CARGO</b>
+    </div>
+
+    <div class="cmp-grid" style="margin-top:22px">
+      <div class="card">
+        <h3>🧨 Sin protección (naive) → DOBLE CARGO</h3>
+        <div class="pay-meter">
+          <span id="naivePay" class="pay-val bad">0</span>
+          <span class="pay-label">cargos (debían ser 1)</span>
+        </div>
+        <div class="flow">
+          <div class="fl-row">
+            <div class="fl-actor"><b>Request 1</b>idéntico</div>
+            <span>─ <span class="fl-msg red">INSERT payments $100</span> ─▶</span>
+            <div class="fl-dbg">payment <b>#1</b></div>
+          </div>
+          <div class="fl-row">
+            <div class="fl-actor"><b>Request 2</b>idéntico</div>
+            <span>─ <span class="fl-msg red">INSERT payments $100</span> ─▶</span>
+            <div class="fl-dbg">payment <b>#2</b> ⚠️</div>
+          </div>
+        </div>
+        <div class="step-flow">
+          <span class="step">1 · POST</span><span class="arrow">→</span>
+          <span class="step">2 · INSERT directo</span><span class="arrow">→</span>
+          <span class="step conflict">3 · 2 cargos</span>
+        </div>
+        <p class="lede" style="margin-top:12px">
+          Sin una clave que identifique "este ya lo conozco", el servidor procesa cada copia como una
+          operación nueva. <b>2 cargos para 1 operación</b> — el bug del doble clic.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>🔑 Con Idempotency-Key → 1 CARGO + REPLAY</h3>
+        <div class="pay-meter">
+          <span id="idemPay" class="pay-val ok">0</span>
+          <span class="pay-label">cargos (1 cargo · 1 replay)</span>
+        </div>
+        <div class="flow">
+          <div class="fl-row">
+            <div class="fl-actor"><b>Request 1</b>key = K</div>
+            <span>─ <span class="fl-msg violet">INSERT key K</span> ─▶</span>
+            <div class="fl-dbg"><b>🔒 1 fila → GANA</b></div>
+          </div>
+          <div class="fl-row">
+            <div class="fl-actor"><b>Request 2</b>key = K</div>
+            <span>─ <span class="fl-msg">INSERT key K (0 filas)</span> ─▶</span>
+            <div class="fl-dbg">UNIQUE → <b>REPLAY</b></div>
+          </div>
+          <div class="fl-row">
+            <div class="fl-actor"> </div>
+            <div class="fl-dbg">payment <b>#1</b> · mismo body en ambos</div>
+          </div>
+        </div>
+        <div class="step-flow">
+          <span class="step win">1 · gana</span><span class="arrow">→</span>
+          <span class="step replay">2 · replay</span><span class="arrow">→</span>
+          <span class="step win">3 · 1 cargo</span>
+        </div>
+        <p class="lede" style="margin-top:12px">
+          La clave identifica la operación: la segunda copia ya no puede insertar la fila (constraint
+          <b>UNIQUE</b>), lee la respuesta guardada y la <b>reutiliza</b> — un único cargo.
+        </p>
+      </div>
+    </div>
+
+    <!-- ══════════ EXP 1 · NAIVE (el escenario del problema) ══════════ -->
+    <article class="solution" id="sol-1">
+      <header class="sol-head">
+        <div>
+          <h3><span class="sol-num k">1</span> El código del problema: naive — sin claves <span class="sol-tag bad">❌ DOBLE CARGO</span></h3>
+          <p class="sol-desc">
+            Dos requests idénticos (<code>amount=100</code>), ~50 ms aparte. El código <b>ignora por
+            completo</b> la tabla <code>idempotency_keys</code> y hace un <code>INSERT</code> directo por
+            cada request. El servidor no tiene forma de saber que ya procesó esta operación.
+          </p>
+        </div>
+        <div class="sol-result">medido<b>2 cargos · 0 replays</b></div>
+      </header>
+
+      <div class="sol-grid">
+        <div class="sol-code">
+          <div class="code-tabs">
+            <button class="tab-btn active" data-lang="sql">SQL</button>
+            <button class="tab-btn" data-lang="ts">TypeScript (src/exp-01-naive.ts)</button>
+          </div>
+          <div class="code-view" data-lang="sql">
+            <div class="cline" data-phase="req1"><span class="ln">1</span><span class="tx">INSERT INTO payments (amount) VALUES (100) RETURNING id;  -- #1</span></div>
+            <div class="cline" data-phase="req2"><span class="ln">2</span><span class="tx">INSERT INTO payments (amount) VALUES (100) RETURNING id;  -- #2</span></div>
+            <div class="cline" data-phase="both"><span class="ln">3</span><span class="cm">-- mismo pedido procesado 2 veces → 2 payments · 0 checks</span></div>
+          </div>
+          <div class="code-view" data-lang="ts" hidden>
+            <div class="cline" data-phase="req1"><span class="ln">1</span><span class="cm">// Request 1: sin clave de idempotencia → INSERT directo</span></div>
+            <div class="cline" data-phase="req1"><span class="ln">2</span><span class="tx">await client.query(</span></div>
+            <div class="cline" data-phase="req1"><span class="ln">3</span><span class="tx">  "INSERT INTO payments (amount) VALUES ($1) RETURNING id", [100],</span></div>
+            <div class="cline" data-phase="req1"><span class="ln">4</span><span class="tx">);</span></div>
+            <div class="cline" data-phase="req2"><span class="ln">5</span><span class="cm">// Request 2 (idéntico, ~50 ms después): pasa de largo igual</span></div>
+            <div class="cline" data-phase="req2"><span class="ln">6</span><span class="tx">await client.query(</span></div>
+            <div class="cline" data-phase="req2"><span class="ln">7</span><span class="tx">  "INSERT INTO payments (amount) VALUES ($1) RETURNING id", [100],</span></div>
+            <div class="cline" data-phase="req2"><span class="ln">8</span><span class="tx">);</span></div>
+            <div class="cline" data-phase="both"><span class="ln">9</span><span class="cm">// ↑ el servidor no puede saber que ya procesó este pedido</span></div>
+          </div>
+        </div>
+
+        <div class="sol-sim">
+          <div class="sim-stats">
+            <div class="stat"><div class="k">Cargos</div><div class="v bad sim-charges">—</div></div>
+            <div class="stat"><div class="k">Replays</div><div class="v info sim-replays">—</div></div>
+          </div>
+          <div class="req-grid cols-2 sim-grid"></div>
+          <div class="sim-status sim-txt">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+          <button class="btn-play sol-run">▶ Correr simulación</button>
+        </div>
+      </div>
+
+      <ol class="sol-steps">
+        <li>Se envían 2 requests idénticos al mismo recurso (~50 ms aparte).</li>
+        <li>El código no consulta la tabla idempotency_keys: INSERT directo en payments.</li>
+        <li>Request 1 → payment #1 · Request 2 → payment #2 (ambos 201).</li>
+        <li>Resultado: 2 cargos para 1 operación → DOBLE CARGO.</li>
+      </ol>
+      <div class="sol-verdict bad" hidden></div>
+
+      <div class="callout">
+        El problema de fondo: el servidor <b>no puede distinguir "una segunda operación legítima" de
+        "un reintento de la misma operación"</b>. Los dos pedidos de <code>$100</code> separados por
+        50 ms <b>parecen dos compras distintas</b> — sin una clave que identifique el "yo ya conozco
+        esto", cada copia se procesa como operación nueva.
+      </div>
+      <div class="insight">
+        <div class="insight-tag">Definición</div>
+        El principio de <b>idempotencia</b> dice que una operación es idempotente si al ejecutarla
+        <b>una o mil veces</b> produce <b>el mismo y único resultado final</b>.
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ================= 02 · LA SOLUCIÓN ================= -->
+<section id="solucion">
+  <div class="wrap">
+    <h2><span class="num">02</span> La solución: Idempotency-Key + UNIQUE</h2>
+    <p class="lede">
+      El cliente genera un identificador único (<b>una vez por cada operación de negocio</b>) — la
+      <code>Idempotency-Key</code> — y la manda en <b>cada request de ese pedido, incluso en los
+      reintentos</b>. El servidor guarda la clave en una tabla y <b>se compromete a procesar la
+      operación a lo sumo una vez por clave</b>.
+    </p>
+    <div class="insight">
+      <div class="insight-tag">💡 La clave es del cliente</div>
+      <b>"La clave es del cliente: es el único que sabe que el request es el mismo"</b> en los dos
+      intentos. El servidor no puede adivinar esto solo mirando el payload — solo puede reconocer la
+      <b>clave</b>, que va atada a la <b>intención de negocio</b> (un pedido, una operación). Un doble
+      clic, un retry HTTP o un webhook duplicado de la misma compra reutilizan la misma intención →
+      <b>la misma clave</b>.
+    </div>
+
+    <!-- ══════════ EXP 2 · KEY+UNIQUE (el patrón base) ══════════ -->
+    <article class="solution" id="sol-2">
+      <header class="sol-head">
+        <div>
+          <h3><span class="sol-num o">2</span> El patrón base: clave de idempotencia (UNIQUE) <span class="sol-tag good">✅ 1 cargo + replay</span></h3>
+          <p class="sol-desc">
+            Dos requests con la <b>misma</b> idempotency key (UUID fijo) y el mismo payload, ~50 ms
+            aparte. El primero inserta la clave (<code>ON CONFLICT DO NOTHING</code>) <b>en la misma
+            transacción</b> que cobra. El segundo no puede insertar la clave: lee la respuesta ya
+            guardada, hace ROLLBACK y <b>replays</b> el 201 original.
+          </p>
+        </div>
+        <div class="sol-result">medido<b>1 cargo · 1 replay · body idéntico</b></div>
+      </header>
+
+      <div class="sol-grid">
+        <div class="sol-code">
+          <div class="code-tabs">
+            <button class="tab-btn active" data-lang="sql">SQL</button>
+            <button class="tab-btn" data-lang="ts">TypeScript (src/handler.ts)</button>
+          </div>
+          <div class="code-view" data-lang="sql">
+            <div class="cline" data-phase="begin"><span class="ln">1</span><span class="tx">BEGIN;</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">2</span><span class="tx">INSERT INTO idempotency_keys (key, request_hash)</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">3</span><span class="tx">VALUES ('7f3…3c4d', $hash)</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">4</span><span class="tx"><span class="v">ON CONFLICT (key) DO NOTHING</span> RETURNING key;</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">5</span><span class="cm">-- rowCount == 1 → GANA: cobra y guarda la respuesta</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">6</span><span class="tx">INSERT INTO payments (amount) VALUES (100) RETURNING id;</span></div>
+            <div class="cline" data-phase="store"><span class="ln">7</span><span class="tx">UPDATE idempotency_keys SET state='processed',</span></div>
+            <div class="cline" data-phase="store"><span class="ln">8</span><span class="tx">  response_status=201, response_body=$body WHERE key=$k;</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">9</span><span class="tx">COMMIT;</span></div>
+            <div class="cline" data-phase="replay"><span class="ln">10</span><span class="cm">-- rowCount == 0 → REPLAY de la respuesta guardada (ROLLBACK)</span></div>
+          </div>
+          <div class="code-view" data-lang="ts" hidden>
+            <div class="cline" data-phase="begin"><span class="ln">1</span><span class="cm">// 1) BEGIN + reservar la clave: el INSERT decide quién cobra</span></div>
+            <div class="cline" data-phase="begin"><span class="ln">2</span><span class="tx">await client.query("BEGIN");</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">3</span><span class="tx">const ins = await client.query(</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">4</span><span class="tx">  "INSERT INTO idempotency_keys (key, request_hash)" +</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">5</span><span class="tx">  " VALUES ($1, $2) ON CONFLICT (key) DO NOTHING RETURNING key",</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">6</span><span class="tx">  [key, hash],</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">7</span><span class="tx">);</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">8</span><span class="cm">// 2) GANADOR (1 fila): cobra y guarda la respuesta en la fila</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">9</span><span class="tx">if (ins.rowCount === 1) {</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">10</span><span class="tx">  const p = await client.query(</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">11</span><span class="tx">    "INSERT INTO payments (amount) VALUES ($1) RETURNING id", [amount],</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">12</span><span class="tx">  );</span></div>
+            <div class="cline" data-phase="store"><span class="ln">13</span><span class="tx">  await client.query("UPDATE idempotency_keys SET state='processed',</span></div>
+            <div class="cline" data-phase="store"><span class="ln">14</span><span class="tx">    response_status=$1, response_body=$2 WHERE key=$3", ...);</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">15</span><span class="tx">  await client.query("COMMIT");</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">16</span><span class="tx">  return { status: 201, body, charged: true };</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">17</span><span class="tx">}</span></div>
+            <div class="cline" data-phase="replay"><span class="ln">18</span><span class="cm">// 3) PERDEDOR (0 filas): SELECT de la fila → ROLLBACK</span></div>
+            <div class="cline" data-phase="replay"><span class="ln">19</span><span class="cm">//    request_hash igual → REPLAY del 201 guardado</span></div>
+            <div class="cline" data-phase="replay"><span class="ln">20</span><span class="tx">return { status: row.response_status, body: row.response_body, replay: true };</span></div>
+          </div>
+        </div>
+
+        <div class="sol-sim">
+          <div class="sim-stats">
+            <div class="stat"><div class="k">Cargos</div><div class="v good sim-charges">—</div></div>
+            <div class="stat"><div class="k">Replays</div><div class="v info sim-replays">—</div></div>
+          </div>
+          <div class="req-grid cols-2 sim-grid"></div>
+          <div class="sim-status sim-txt">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+          <button class="btn-play sol-run">▶ Correr simulación</button>
+        </div>
+      </div>
+
+      <ol class="sol-steps">
+        <li>Request 1: BEGIN → INSERT key con ON CONFLICT DO NOTHING → 1 fila → SOY EL GANADOR.</li>
+        <li>En la misma transacción: INSERT payments (#1) + UPDATE de la fila con la respuesta.</li>
+        <li>COMMIT: libera la clave. La operación quedó registrada y respondida.</li>
+        <li>Request 2: INSERT key → 0 filas (la UNIQUE lo bloqueó). SELECT → ROLLBACK.</li>
+        <li>request_hash IGUAL → REPLAY del 201 guardado. Sin nuevo cargo, body idéntico.</li>
+      </ol>
+      <div class="sol-verdict good" hidden></div>
+    </article>
+  </div>
+</section>
+
+<!-- ================= 03 · EL ÁRBITRO ================= -->
+<section id="arbitro">
+  <div class="wrap">
+    <h2><span class="num">03</span> El árbitro: por qué UNIQUE y no un SELECT previo</h2>
+    <p class="lede">
+      La <b>tentación ingenua</b> para resolver esto sería: "antes de insertar, hacer un
+      <code>SELECT</code> para ver si la clave existe". Ese es el patrón
+      <b>read → check → write</b> — la condición de carrera: dos sesiones podrían leer "no existe"
+      a la vez y ambas insertar → <b>2 cargos</b>. La decisión no puede tomarse sobre una lectura.
+    </p>
+    <div class="insight">
+      <div class="insight-tag">⚠️ No leer para decidir</div>
+      La restricción tiene que venir <b>desde la base, no desde el código de la aplicación</b>. El
+      <code>UNIQUE</code> decide <b>en fila espejo</b> (insertar o bloquear) dentro de la base y en la
+      <b>misma transacción que cobra el pago</b> — la aplicación no necesita locks ni timers.
+    </div>
+
+    <div class="arbiter-grid" style="margin-top:22px">
+      <div class="card">
+        <h3>🗄️ El motor del patrón (SQL real)</h3>
+        <pre class="mini-code"><span class="cm">-- migrations/001_schema.sql (resumido)</span>
+CREATE TABLE idempotency_keys (
+  key            TEXT PRIMARY KEY,   <span class="cm">-- ← el ÁRBITRO (UNIQUE)</span>
+  request_hash   TEXT NOT NULL,      <span class="cm">-- SHA-256 del payload canónico</span>
+  state          TEXT NOT NULL DEFAULT 'processed', <span class="cm">-- processed | pending | failed</span>
+  response_status INTEGER,           <span class="cm">-- 201 / 409 / …</span>
+  response_body  JSONB,              <span class="cm">-- la respuesta que se vuelve a servir</span>
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+<span class="cm">-- Reserva atómica del derecho a cobrar (dentro de una transacción):</span>
+<span class="cm">--   rowCount == 1  → SOY el ganador → cobro y guardo la respuesta</span>
+<span class="cm">--   rowCount == 0  → la key ya existía → REPLAY / 409 / retomar</span>
+INSERT INTO idempotency_keys (key, request_hash)
+VALUES ($1, $2)
+<span class="v">ON CONFLICT (key) DO NOTHING</span>
+RETURNING key;</pre>
+        <div class="step-flow">
+          <span class="step win">1 fila → gana (cobra)</span>
+          <span class="step replay">0 filas → replay / 409</span>
+          <span class="step block">espera el commit del dueño</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>📊 Cómo se ve la tabla tras un ganador + un replay</h3>
+        <table class="keys">
+          <thead><tr><th>key</th><th>request_hash</th><th>state</th><th>response_status</th><th>response_body</th></tr></thead>
+          <tbody>
+            <tr>
+              <td class="k">7f3c…3c4d</td>
+              <td>4d4bbe59c6aa…</td>
+              <td><span class="tag good">processed</span></td>
+              <td class="num">201</td>
+              <td class="num">{"payment_id":1,"amount":100}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="lede" style="margin-top:10px">
+          El segundo request <b>no</b> puede crear otra fila con la misma <code>key</code>: la UNIQUE lo
+          devuelve a leer la fila existente. Si el <code>request_hash</code> coincide → replay de esa
+          respuesta. Si difiere → <code>409 Conflict</code>. Si quedó <code>pending</code> → retomar.
+        </p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b>Matiz: REPEATABLE READ ≠ idempotencia.</b> Puede parecer que un nivel de aislamiento fuerte
+      resuelve el problema. No: el aislamiento controla <i>qué ve una transacción de las demás</i>;
+      la idempotencia controla <i>cuántas veces se aplica el efecto</i>. <code>REPEATABLE READ</code>
+      evita lecturas fantasma, pero <b>no</b> evita que dos transacciones inserten la misma clave. La
+      <code>UNIQUE</code> evita el duplicado <b>por construcción del motor</b>: una sesión gana, el
+      resto espera y reutiliza. Son capas ortogonales — para idempotencia, la restricción única es la
+      que salva.
+    </div>
+  </div>
+</section>
+
+<!-- ================= 04 · SITUACIONES CUBIERTAS ================= -->
+<section id="situaciones">
+  <div class="wrap">
+    <h2><span class="num">04</span> Situaciones cubiertas</h2>
+    <p class="lede">
+      El patrón base cubre el doble envío secuencial. Ahora los bordes: <b>la misma clave con otro
+      payload</b> (conflicto 409), <b>N copias del mismo request a la vez</b> (carrera) y un proceso
+      que <b>muere a mitad de vuelo</b> (crash + reintento). Cada caso con su código real, sus KPIs,
+      su línea de tiempo y su veredicto.
+    </p>
+
+    <!-- ══════════ EXP 3 · CONFLICTO CLAVE-PAYLOAD ══════════ -->
+    <article class="solution" id="sol-3">
+      <header class="sol-head">
+        <div>
+          <h3><span class="sol-num mono">409</span> (a) Conflicto clave-payload <span class="sol-tag good">✅ CONFLICTO DETECTADO</span></h3>
+          <p class="sol-desc">
+            El request A inserta la clave K con <code>amount=100</code> → 201. El request B reutiliza
+            la <b>misma clave K</b> pero con <code>amount=9999</code>. La clave identifica la operación:
+            cambiar el contenido con la misma clave es un error del cliente (o un ataque). El
+            <code>request_hash</code> (SHA-256 del payload canónico) no coincide → <b>409 Conflict</b>,
+            y el cargo original queda intacto.
+          </p>
+        </div>
+        <div class="sol-result">medido<b>1 cargo · 1× 409</b></div>
+      </header>
+
+      <div class="sol-grid">
+        <div class="sol-code">
+          <div class="code-tabs">
+            <button class="tab-btn active" data-lang="sql">SQL</button>
+            <button class="tab-btn" data-lang="ts">TypeScript (src/exp-03-conflict.ts)</button>
+          </div>
+          <div class="code-view" data-lang="sql">
+            <div class="cline" data-phase="hash"><span class="ln">1</span><span class="cm">-- request A:      request_hash(hash de amount=100)</span></div>
+            <div class="cline" data-phase="store"><span class="ln">2</span><span class="tx">INSERT INTO idempotency_keys (key, request_hash)</span></div>
+            <div class="cline" data-phase="store"><span class="ln">3</span><span class="tx">VALUES (K, hashA) <span class="v">ON CONFLICT (key) DO NOTHING</span>;  -- 1 fila → gana</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">4</span><span class="cm">-- request B (misma key, amount=9999): 0 filas → comparar hash</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">5</span><span class="tx">SELECT request_hash FROM idempotency_keys WHERE key = K;</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">6</span><span class="cm">-- hashB ≠ hashA → no es el mismo pedido → 409 Conflict</span></div>
+          </div>
+          <div class="code-view" data-lang="ts" hidden>
+            <div class="cline" data-phase="hash"><span class="ln">1</span><span class="cm">// request A: gana con { amount: 100 } → 201</span></div>
+            <div class="cline" data-phase="store"><span class="ln">2</span><span class="tx">const rA = await handlePayment(c1, KEY, { amount: 100 }, tA);</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">3</span><span class="cm">// request B: MISMA clave K, payload DIFERENTE ({ amount: 9999 })</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">4</span><span class="tx">const rB = await handlePayment(c2, KEY, { amount: 9999 }, tB);</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">5</span><span class="cm">//    ↑ request_hash difiere del guardado → no es el mismo pedido</span></div>
+            <div class="cline" data-phase="compare"><span class="ln">6</span><span class="cm">// rB = { status: 409, body: { error: "conflict" }, conflict: true }</span></div>
+          </div>
+        </div>
+
+        <div class="sol-sim">
+          <div class="sim-stats">
+            <div class="stat"><div class="k">Cargos</div><div class="v good sim-charges">—</div></div>
+            <div class="stat"><div class="k">409</div><div class="v bad sim-409">—</div></div>
+          </div>
+          <div class="req-grid cols-2 sim-grid"></div>
+          <div class="sim-status sim-txt">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+          <button class="btn-play sol-run">▶ Correr simulación</button>
+        </div>
+      </div>
+
+      <ol class="sol-steps">
+        <li>Request A: gana la clave K con amount=100 → 201 + payment #1.</li>
+        <li>Request B: reutiliza la clave K, pero con amount=9999.</li>
+        <li>La UNIQUE le impide insertar: lee la fila → hash distinto → ROLLBACK.</li>
+        <li>Resultado: B rechazado con 409, cero cargo extra. El 201 original queda intacto.</li>
+      </ol>
+      <div class="sol-verdict warn" hidden></div>
+    </article>
+
+    <!-- ══════════ EXP 4 · CARRERA DE 5 SESIONES ══════════ -->
+    <article class="solution" id="sol-4">
+      <header class="sol-head">
+        <div>
+          <h3><span class="sol-num mono">5v</span> (b) Carrera de 5 sesiones, la UNIQUE retiene <span class="sol-tag good">✅ CARRERA DETENIDA</span></h3>
+          <p class="sol-desc">
+            Cinco <b>sesiones concurrentes</b> (<code>pg.Client</code> cada una, base
+            <code>lab_idempotency_concurrent</code>) intentan cobrar el mismo pedido a la vez: un
+            webhook disparado 5 veces, un retry-loop o sobrecarga. Cada una hace el mismo INSERT con la
+            misma clave. La UNIQUE retiene a 4 de ellas y PostgreSQL garantiza <b>a nivel motor</b> que
+            solo un insert gana y los demás esperan o fallan. Sale <b>1 ganador</b> y <b>4 replays</b>
+            con la misma respuesta.
+          </p>
+        </div>
+        <div class="sol-result">medido<b>5 en paralelo → 1 cargo · 4 replays</b><span class="verdict-chip good">bloqueo perdedores 132–150 ms</span></div>
+      </header>
+
+      <div class="sol-grid">
+        <div class="sol-code">
+          <div class="code-tabs">
+            <button class="tab-btn active" data-lang="sql">SQL</button>
+            <button class="tab-btn" data-lang="ts">TypeScript (src/exp-04-concurrent.ts)</button>
+          </div>
+          <div class="code-view" data-lang="sql">
+            <div class="cline" data-phase="insert"><span class="ln">1</span><span class="cm">-- 5 sesiones hacen EL MISMO INSERT con la misma key (a la vez):</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">2</span><span class="tx">INSERT INTO idempotency_keys (key, request_hash)</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">3</span><span class="tx">VALUES (K, hashA) <span class="v">ON CONFLICT (key) DO NOTHING</span> RETURNING key;</span></div>
+            <div class="cline" data-phase="block"><span class="ln">4</span><span class="cm">-- 1 sesión inserta la fila (ganador). Las otras 4 quedan BLOQUEADAS</span></div>
+            <div class="cline" data-phase="block"><span class="ln">5</span><span class="cm">-- esperando que el ganador COMMITee/ROLLBACkee la fila no visible.</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">6</span><span class="tx">-- ganador: INSERT payments #1 + UPDATE state='processed' → COMMIT;</span></div>
+            <div class="cline" data-phase="replay"><span class="ln">7</span><span class="cm">-- 4 perdedores: recién entonces su INSERT → 0 filas → REPLAY del 201.</span></div>
+          </div>
+          <div class="code-view" data-lang="ts" hidden>
+            <div class="cline" data-phase="setup"><span class="ln">1</span><span class="cm">// 5 conexiones (pool). Todas el mismo pago, MISMA clave, 0 ms de gap:</span></div>
+            <div class="cline" data-phase="insert"><span class="ln">2</span><span class="tx">const jobs = pool.map(p =></span></div>
+            <div class="cline" data-phase="insert"><span class="ln">3</span><span class="tx">  handlePayment(p.c, KEY, { amount: 100 }, p.t),</span></div>
+            <div class="cline" data-phase="block"><span class="ln">4</span><span class="tx">);</span></div>
+            <div class="cline" data-phase="block"><span class="ln">5</span><span class="cm">// 4 sesiones quedan bloqueadas en el INSERT de la clave:</span></div>
+            <div class="cline" data-phase="block"><span class="ln">6</span><span class="cm">// la UNIQUE no deja insertar la fila del ganador (aún sin commit).</span></div>
+            <div class="cline" data-phase="commit"><span class="ln">7</span><span class="tx">// ganador → 1 payment + 201. Perdedores → replay del mismo body.</span></div>
+          </div>
+        </div>
+
+        <div class="sol-sim">
+          <div class="sim-stats">
+            <div class="stat"><div class="k">En paralelo</div><div class="v info sim-lanes">—</div></div>
+            <div class="stat"><div class="k">Cargos</div><div class="v good sim-charges">—</div></div>
+            <div class="stat"><div class="k">Replays</div><div class="v info sim-replays">—</div></div>
+          </div>
+          <div class="req-grid cols-5 sim-grid"></div>
+          <div class="sim-status sim-txt">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+          <button class="btn-play sol-run">▶ Correr simulación (5 sesiones)</button>
+        </div>
+      </div>
+
+      <ol class="sol-steps">
+        <li>5 sesiones lanzan el mismo POST con la misma clave, <b>en simultáneo</b>.</li>
+        <li>La UNIQUE se convierte en cerrojo: una inserta la fila; las otras 4 se <b>bloquean</b>.</li>
+        <li>El ganador cobra (#1) dentro de su transacción y hace COMMIT cuando termina.</li>
+        <li>Las 4 bloqueadas despiertan: su INSERT devuelve 0 filas → leen la fila → replay del 201.</li>
+        <li>Resultado: <b>1 cargo</b> y <b>4 respuestas idénticas</b> — sin doble débito bajo carga.</li>
+      </ol>
+      <div class="sol-verdict good" hidden></div>
+      <div class="insight">
+        <div class="insight-tag">💡 La app no decide, la base decide</div>
+        Esto convierte un chequeo en carrera en una <b>propiedad atómica garantizada</b>: sin locks
+        manuales, sin reintentos. Se midió el bloqueo real de los perdedores en el INSERT:
+        <b>132–150 ms</b> esperando el commit del ganador (que respondió en <b>99 ms</b>). El valor
+        varía por corrida — se observaron <b>72–150 ms</b> entre corridas — pero la invariante se
+        mantiene: <b>1 cargo · 4 replays</b>. Es la mecánica clásica del acoplamiento por espera de un
+        <b>lock de fila</b>: el perdedor se bloquea en el <code>INSERT ... ON CONFLICT</code> de la
+        clave hasta el COMMIT del dueño.
+      </div>
+    </article>
+
+    <!-- ══════════ EXP 5 · CRASH + REINTENTO ══════════ -->
+    <article class="solution" id="sol-5">
+      <header class="sol-head">
+        <div>
+          <h3><span class="sol-num mono">ok</span> (c) Crash + Reintento (Delivery) <span class="sol-tag good">✅ RETOMADO</span></h3>
+          <p class="sol-desc">
+            El request 1 reserva la clave (state <code>pending</code>) y el proceso <b>muere antes de
+            responder</b> (crash simulado). El request 2 reintenta la misma clave después: encuentra la
+            fila en <code>pending</code>, se la <b>toma</b> con
+            <code>UPDATE … WHERE state='pending'</code> (1 fila = dueño ahora), cobra y responde 201.
+            <b>Nada se pierde; el trabajo se retoma exactamente una vez.</b>
+          </p>
+        </div>
+        <div class="sol-result">medido<b>1 cargo (tras el reintento) · intento 1 = retomado</b></div>
+      </header>
+
+      <div class="sol-grid">
+        <div class="sol-code">
+          <div class="code-tabs">
+            <button class="tab-btn active" data-lang="sql">SQL</button>
+            <button class="tab-btn" data-lang="ts">TypeScript (src/exp-05-retry.ts)</button>
+          </div>
+          <div class="code-view" data-lang="sql">
+            <div class="cline" data-phase="pending"><span class="ln">1</span><span class="cm">-- request 1: reserva la clave 'pending' … y CRASHEA antes de responder:</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">2</span><span class="tx">INSERT INTO idempotency_keys (key, request_hash) VALUES (K, hashA)</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">3</span><span class="tx">  <span class="v">ON CONFLICT (key) DO NOTHING</span>;  -- 1 fila → state='pending'</span></div>
+            <div class="cline" data-phase="claim"><span class="ln">4</span><span class="cm">-- request 2 (reintento): la fila es 'pending' → se la TOMA (1 fila=[dueño])</span></div>
+            <div class="cline" data-phase="claim"><span class="ln">5</span><span class="tx">UPDATE idempotency_keys SET state='pending'</span></div>
+            <div class="cline" data-phase="claim"><span class="ln">6</span><span class="tx">WHERE key=K AND state='pending' RETURNING key;</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">7</span><span class="cm">-- rowCount=1 → SOY EL DUEÑO → cobra #1 + state='processed' → 201</span></div>
+          </div>
+          <div class="code-view" data-lang="ts" hidden>
+            <div class="cline" data-phase="pending"><span class="ln">1</span><span class="cm">// request 1 → crash: escribís la intención 'pending' y COMMIT,</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">2</span><span class="cm">// pero "morís" ANTES de cobrar (el cargo nunca se hizo).</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">3</span><span class="tx">await c1.query(</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">4</span><span class="tx">  "INSERT INTO idempotency_keys (key, request_hash, state)" +</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">5</span><span class="tx">  " VALUES ($1, $2, 'pending')", [KEY, hash]);</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">6</span><span class="tx">await c1.query("COMMIT");  // intención durable</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">7</span><span class="cm">// ⛔ crash del proceso acá — reintento con la MISMA clave:</span></div>
+            <div class="cline" data-phase="claim"><span class="ln">8</span><span class="tx">await client.query("UPDATE idempotency_keys SET state='pending'</span></div>
+            <div class="cline" data-phase="claim"><span class="ln">9</span><span class="tx">  WHERE key=$1 AND state='pending' RETURNING key", [KEY]);</span></div>
+            <div class="cline" data-phase="charge"><span class="ln">10</span><span class="cm">// rowCount=1 → SOY EL DUEÑO → cobra #1 + processed → 201</span></div>
+          </div>
+        </div>
+
+        <div class="sol-sim">
+          <div class="sim-stats">
+            <div class="stat"><div class="k">Req 1</div><div class="v bad sim-req1">—</div></div>
+            <div class="stat"><div class="k">Req 2</div><div class="v good sim-req2">—</div></div>
+            <div class="stat"><div class="k">Cargos</div><div class="v good sim-charges">—</div></div>
+          </div>
+          <div class="req-grid cols-2 sim-grid small"></div>
+          <div class="sim-status sim-txt">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+          <button class="btn-play sol-run">▶ Correr simulación</button>
+        </div>
+      </div>
+
+      <ol class="sol-steps">
+        <li>Request 1: reserva la clave (pending) y muere a mitad del cobro (crash simulado).</li>
+        <li>La fila queda en <code>pending</code>: el intento 1 fue retomado, no perdido.</li>
+        <li>Request 2 (reintento, misma clave): TOMA la fila con <code>UPDATE … WHERE state='pending'</code> → 1 fila = dueño.</li>
+        <li>Procesa el cargo #1, marca <code>processed</code> y responde 201. Entregado exactamente una vez.</li>
+      </ol>
+      <div class="sol-verdict good" hidden></div>
+    </article>
+  </div>
+</section>
+
+<!-- ================= 05 · RESULTADOS MEDIDOS (EVIDENCIA) ================= -->
+<section id="resultados">
+  <div class="wrap">
+    <h2><span class="num">05</span> Resultados medidos (evidencia real)</h2>
+    <p class="lede">
+      Configuración común: <code>POST /payments</code> con payload <code>{"amount":100}</code>
+      (request_hash SHA-256 <code>4d4bbe59c6aa…</code>). Cada request corre en su propia sesión
+      PostgreSQL; cada estrategia sobre su propia base (<code>lab_idempotency_naive</code>,
+      <code>_key</code>, <code>_conflict</code>, <code>_concurrent</code>, <code>_retry</code> +
+      <code>_test</code>), así las corridas nunca se contaminan. PostgreSQL 16 en Docker
+      (<code>lab-02-pg</code>, puerto <b>55433</b>). Salidas completas en
+      <code>docs/output-01-naive.txt</code> … <code>docs/output-05-retry.txt</code> + <code>output-test.txt</code>.
+    </p>
+
+    <div class="howto">
+      <b>Cómo leer esta tabla.</b> <b>Cargos</b> = cuántos cobros quedaron registrados (el objetivo es
+      1). <b>Replays</b> = requests que reutilizaron la respuesta guardada. <b>409</b> = payload
+      distinto con la misma clave, rechazado. <b>Resumidos</b> = trabajos retomados tras un crash. En
+      una mirada: el escenario 01 falla (<b>2 cargos</b>); los escenarios 02–05 cumplen (<b>1 cargo</b>).
+    </div>
+
+    <div class="card">
+      <table class="evidence">
+        <thead>
+          <tr><th>Escenario</th><th>Requests</th><th>Cargos</th><th>Replays</th><th>409</th><th>Resumidos</th><th>Resultado</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>01 · naive <span class="tag bad" style="margin-left:4px">🧨 DOBLE CARGO</span></td>
+            <td>2</td><td><b>2</b></td><td>0</td><td>0</td><td>0</td>
+            <td>2 cargos para 1 operación → <b>payment #1 + #2</b></td>
+          </tr>
+          <tr>
+            <td>02 · key + UNIQUE <span class="tag good" style="margin-left:4px">✅ EXACTLY-ONCE</span></td>
+            <td>2</td><td><b>1</b></td><td><b>1</b></td><td>0</td><td>0</td>
+            <td>1 cargo + 1 replay · <b>body idéntico</b> (201 === 201)</td>
+          </tr>
+          <tr>
+            <td>03 · conflicto clave-payload <span class="tag good" style="margin-left:4px">✅ CONFLICTO DETECTADO</span></td>
+            <td>2</td><td><b>1</b></td><td>0</td><td><b>1</b></td><td>0</td>
+            <td>A=201 · <b>B=409</b> · cargo original intacto</td>
+          </tr>
+          <tr>
+            <td>04 · carrera 5 sesiones <span class="tag good" style="margin-left:4px">✅ CARRERA DETENIDA</span></td>
+            <td>5</td><td><b>1</b></td><td><b>4</b></td><td>0</td><td>0</td>
+            <td>1 ganador · perdedores bloqueados en el INSERT <b>132–150 ms</b></td>
+          </tr>
+          <tr>
+            <td>05 · crash + reintento <span class="tag good" style="margin-left:4px">✅ RETOMADO</span></td>
+            <td>2 <span style="color:var(--tx-faint)">(intención + reintento)</span></td>
+            <td><b>1</b></td><td>0</td><td>0</td><td><b>1</b></td>
+            <td>intento 1 retomado · reintento 201 · 1 cargo sin duplicado</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="bars" id="bars">
+        <div class="bar-row">
+          <div class="bar-label">01 · naive</div>
+          <div class="bar-track"><div class="bar-fill bad" data-w="100"></div></div>
+          <div class="bar-val">2 cargos · debía ser 1</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">02 · key + UNIQUE</div>
+          <div class="bar-track"><div class="bar-fill good" data-w="50"></div></div>
+          <div class="bar-val">1 cargo · 1 replay</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">03 · conflicto</div>
+          <div class="bar-track"><div class="bar-fill good" data-w="50"></div></div>
+          <div class="bar-val">1 cargo · 1×409</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">04 · carrera 5v</div>
+          <div class="bar-track"><div class="bar-fill good" data-w="50"></div></div>
+          <div class="bar-val">1 cargo · 4 replays</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">05 · crash + retry</div>
+          <div class="bar-track"><div class="bar-fill good" data-w="50"></div></div>
+          <div class="bar-val">1 cargo · retomado</div>
+        </div>
+      </div>
+
+      <p class="lede" style="margin:12px 0 0">
+        <b>El bloqueo del exp 4.</b> La traza real muestra al ganador respondiendo en <b>99 ms</b> y a
+        los 4 perdedores bloqueados en su <code>INSERT</code>: <b>132 / 138 / 140 / 150 ms</b> (rango
+        <b>132–150 ms</b>). El tiempo varía por corrida — se observaron <b>72–150 ms</b> entre corridas
+        — pero la propiedad no cambia: <b>5 en paralelo → exactamente 1 cargo · 4 replays</b>.
+        <b>Tests</b>: <span class="verdict-chip good">4/4 pass</span> — la invariante es que
+        <b>para cualquier key existe a lo sumo 1 payment</b>, incluso con replays, payloads
+        conflictivos y N=5 duplicados concurrentes. <b>Typecheck</b>: limpio
+        (<code>npm run typecheck</code>).
+      </p>
+    </div>
+
+    <div class="cmp-grid" style="margin-top:22px">
+      <div class="card">
+        <h3>🔗 ¿Por qué no <code>SELECT</code> antes de <code>INSERT</code>?</h3>
+        <p class="lede" style="margin-bottom:0">
+          Ese sería el patrón <b>read → check → write</b>: dos sesiones leen "no existe" a la vez y
+          ambas insertan — condición de carrera. El árbitro UNIQUE convierte ese chequeo en una
+          decisión atómica de la base, no de la aplicación.
+        </p>
+      </div>
+      <div class="card">
+        <h3>🔗 Reintento seguro (estado persistido)</h3>
+        <p class="lede" style="margin-bottom:0">
+          El <b>crash + reintento</b> se apoya en el estado persistido: la fila <code>pending</code>
+          es el recuerdo de la operación a medio hacer; el claim atómico <code>UPDATE ... WHERE state='pending'</code>
+          garantiza que solo un proceso la termina. Es la semántica <b>exactly-once</b>: un doble
+          clic, un retry HTTP o un webhook duplicado terminan en el mismo único cargo.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 06 · CONCLUSIÓN Y APLICACIÓN ================= -->
+<section id="conclusion">
+  <div class="wrap">
+    <h2><span class="num">06</span> Conclusión y aplicación</h2>
+    <p class="lede">Lo que el experimento demuestra, y cómo se traduce a sistemas reales.</p>
+
+    <div class="takeaway-grid">
+      <div class="takeaway">
+        <div class="icon">🎯</div>
+        <h4>El resultado</h4>
+        <p><b>Naive:</b> 2 pedidos → 2 cargos. <b>Con clave:</b> 100 % de los casos
+        (doble envío, 409, carrera 5v, crash) terminan en <b>exactamente 1 cargo</b> — las copias se
+        convierten en replays, los payloads cambiados en 409 y el trabajo pendiente se retoma.</p>
+      </div>
+      <div class="takeaway">
+        <div class="icon">⚠️</div>
+        <h4>Una transacción sola NO basta</h4>
+        <p><code>BEGIN</code> / <code>COMMIT</code> garantiza <b>atomicidad</b> (todo o nada), pero no
+        impide que dos sesiones tomen la misma decisión a partir del mismo estado. La transacción
+        protege el conjunto de operaciones, <b>no la decisión tomada sobre el dato</b>.</p>
+      </div>
+      <div class="takeaway">
+        <div class="icon">💡</div>
+        <h4>Por qué funciona</h4>
+        <p>El árbitro es la <b>constraint UNIQUE</b> de <code>idempotency_keys</code> porque decide en
+        <b>fila espejo</b> (insertar o bloquear) dentro de la base y en la <b>misma transacción</b>
+        que cobra el pago. La capa de aplicación no necesita locks ni timers — la exclusión es
+        atómica y a prueba de carreras.</p>
+      </div>
+      <div class="takeaway">
+        <div class="icon">🧱</div>
+        <h4>Cuándo usar claves de idempotencia</h4>
+        <p>Operaciones <b>no-idempotentes</b> por naturaleza: cobros, débitos, envío de emails,
+        creación de recursos. Mientras el <code>request_hash</code> permita detectar 409, el patrón
+        generaliza a Payment Intents, webhooks e integraciones de terceros.</p>
+      </div>
+    </div>
+
+    <div class="lesson">
+      <span class="lab">Lección clave</span>
+      Una transacción por sí sola NO basta: la exclusión que evita el doble cargo la garantiza el árbitro UNIQUE, no el aislamiento.
+    </div>
+
+    <table class="when">
+      <thead><tr><th>Situación real</th><th>Mecanismo recomendado</th></tr></thead>
+      <tbody>
+        <tr><td>Reintentos de un <code>POST /payments</code> (doble clic, retry HTTP, webhook duplicado)</td><td><b>Idempotency-Key + UNIQUE</b> sobre la clave</td></tr>
+        <tr><td>Operación no idempotente por naturaleza (cobro, débito, email, creación de recurso)</td><td><b>Idempotency-Key</b> con <code>request_hash</code></td></tr>
+        <tr><td>Proteger una fila contra escrituras concurrentes</td><td><b>UPDATE atómico condicional</b> / <code>SELECT ... FOR UPDATE</code> (LAB-01)</td></tr>
+        <tr><td>Consistencia entre varias operaciones</td><td><b>Transacción</b> <code>BEGIN</code> / <code>COMMIT</code></td></tr>
+        <tr><td>Invariantes que cruzan varias tablas</td><td><b>SERIALIZABLE + reintento</b> (LAB-01)</td></tr>
+      </tbody>
+    </table>
+
+    <div class="quote">
+      <b>Transacción ≠ idempotencia.</b> La transacción agrupa y confirma operaciones; la idempotencia
+      controla <b>cuántas veces se aplica el efecto</b>. Para garantizar "exactamente una vez" frente a
+      envíos duplicados, el árbitro es la restricción <b>UNIQUE</b> — la decisión la toma la base, no
+      la aplicación.
+    </div>
+  </div>
+</section>
+
+<!-- ================= 07 · CÓMO ACCEDER Y REPRODUCIR ================= -->
+<section id="acceso">
+  <div class="wrap">
+    <h2><span class="num">07</span> Cómo acceder y reproducir el laboratorio</h2>
+    <p class="lede">
+      Las secciones anteriores explican el <b>qué</b> y el <b>por qué</b>. Esta sección muestra el
+      <b>cómo</b>: dónde vive el código, qué necesitas instalado y qué comandos ejecutar para
+      confirmar por ti mismo cada veredicto de la sección 05.
+    </p>
+
+    <h3>Acceso al código</h3>
+    <p class="lede">
+      Todo el material del laboratorio vive en el
+      <a href="https://github.com/JulioN02/lab-02-idempotency">repositorio en GitHub</a>: el código de
+      los experimentos, el esquema SQL, los tests, la evidencia medida y esta misma página.
+    </p>
+    <div class="takeaway-grid">
+      <div class="takeaway">
+        <div class="icon">🐙</div>
+        <h4>Vía repositorio</h4>
+        <ul>
+          <li><b>Fork</b> — copia el repositorio a tu cuenta de GitHub para <b>modificarlo o contribuir</b>.</li>
+          <li><b>Clonar</b> — descarga el código a tu máquina con git:<br><code>git clone https://github.com/JulioN02/lab-02-idempotency.git</code></li>
+          <li><b>Descargar ZIP</b> — sin necesidad de git: en GitHub, botón <b>Code</b> → <b>Download ZIP</b>.</li>
+        </ul>
+      </div>
+      <div class="takeaway">
+        <div class="icon">📄</div>
+        <h4>Dashboard autocontenido</h4>
+        <p>
+          Esta página es un <b>archivo único</b> (<code>docs/index.html</code>): puedes abrirla con
+          doble clic (offline) o servirla desde GitHub Pages. Cada escenario trae su simulación
+          interactiva corriendo a la par del código.
+        </p>
+      </div>
+    </div>
+
+    <h3>Requisitos mínimos</h3>
+    <p class="lede">
+      El laboratorio corre con <b>Node.js 26</b> (ejecuta TypeScript de forma nativa, sin paso de
+      compilación) y una base <b>PostgreSQL 16</b> levantada con Docker + Compose. Si prefieres no
+      usar Docker, puedes apuntar a un PostgreSQL local (el detalle vive en el README).
+    </p>
+    <div class="chips">
+      <span class="chip">Node.js: <b>≥ 26</b> — TypeScript nativo</span>
+      <span class="chip">Docker: <b>+ Compose</b> — PostgreSQL 16</span>
+      <span class="chip">Alternativa: <b>PostgreSQL local</b></span>
+    </div>
+
+    <h3>Puesta en marcha (una vez por sesión)</h3>
+    <p class="lede">Tres comandos desde la raíz del repositorio, en orden:</p>
+    <table class="evidence">
+      <thead>
+        <tr><th>Comando</th><th>Qué hace</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>docker compose up -d --wait</code></td>
+          <td>Levanta el contenedor de <b>PostgreSQL 16</b> (puerto <b>55433</b>) y <b>espera</b> a que la base esté sana antes de devolver el control.</td>
+        </tr>
+        <tr>
+          <td><code>npm install</code></td>
+          <td>Instala la única dependencia de runtime, <b><code>pg</code></b>, y las dependencias de desarrollo (TypeScript y sus tipos).</td>
+        </tr>
+        <tr>
+          <td><code>npm run db:setup</code></td>
+          <td>Crea las <b>6 bases de datos</b> del laboratorio (<code>lab_idempotency_*</code>) y aplica el esquema: <b>idempotency_keys</b> + <b>payments</b>, listos para la corrida.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Correr los experimentos</h3>
+    <p class="lede">
+      Cada comando ejecuta un experimento sobre <b>su propia base</b>, así puedes correrlos en
+      <b>cualquier orden</b> y repetirlos sin contaminación. Para reproducir toda la evidencia de esta
+      página de una vez:
+    </p>
+    <div class="howto">
+      <b><code>npm run evidence</code></b> — ejecuta los 5 experimentos, guarda las salidas en
+      <code>docs/output-*.txt</code> y corre <code>npm test</code>. Es la forma directa de reproducir
+      los números de la sección 05.
+    </div>
+    <table class="evidence">
+      <thead>
+        <tr><th>Comando</th><th>Qué hace</th><th>Resultado esperado</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>npm run exp:naive</code></td>
+          <td>Exp 1: sin protección, 2 requests idénticos.</td>
+          <td><span class="tag bad">2 cargos</span> doble cargo</td>
+        </tr>
+        <tr>
+          <td><code>npm run exp:key</code></td>
+          <td>Exp 2: misma clave, mismo payload.</td>
+          <td><span class="tag good">1 cargo · 1 replay</span></td>
+        </tr>
+        <tr>
+          <td><code>npm run exp:conflict</code></td>
+          <td>Exp 3: misma clave, payload distinto.</td>
+          <td><span class="tag good">1 cargo · 1×409</span></td>
+        </tr>
+        <tr>
+          <td><code>npm run exp:concurrent</code></td>
+          <td>Exp 4: 5 sesiones a la vez.</td>
+          <td><span class="tag good">1 cargo · 4 replays</span></td>
+        </tr>
+        <tr>
+          <td><code>npm run exp:retry</code></td>
+          <td>Exp 5: crash + reintento.</td>
+          <td><span class="tag good">1 cargo · retomado</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="sim-guide">
+      <ul>
+        <li><b>Cómo leer el output.</b> Por cada request, el reporter imprime su trazabilidad: <b>INPUT</b> → <b>DECISIÓN</b> → <b>OUTPUT</b> → <b>RESULTADO</b>. La corrida cierra con un <b>resumen</b>: requests · cargos · replays · 409 · resumidos · veredicto.</li>
+        <li><b>Qué esperar.</b> <b>1 cargo</b> con las demás métricas coherentes es el comportamiento correcto; <b>2 cargos</b> en el exp 1 es el bug que el laboratorio reproduce y resuelve.</li>
+      </ul>
+    </div>
+
+    <h3>Verificación</h3>
+    <p class="lede">
+      Antes de dar por buena una modificación, el proyecto valida el invariante y los tipos:
+    </p>
+    <div class="takeaway-grid">
+      <div class="takeaway">
+        <div class="icon">🧪</div>
+        <h4><code>npm test</code></h4>
+        <p>
+          Verifica el <b>invariante central</b>: <b>para cualquier clave existe a lo sumo 1 payment</b>,
+          incluso con replays, payloads conflictivos y N=5 duplicados concurrentes.
+          <b>4/4 tests pasan</b>.
+        </p>
+      </div>
+      <div class="takeaway">
+        <div class="icon">🔍</div>
+        <h4><code>npm run typecheck</code></h4>
+        <p>
+          Ejecuta el compilador de TypeScript en modo <b>estricto</b> sobre todo el código del
+          laboratorio: los errores de tipos se detectan antes de correr cualquier experimento.
+        </p>
+      </div>
+    </div>
+
+    <div class="quote">
+      <b>¿Y el detalle completo?</b> Esta página resume el recorrido; la
+      <a href="https://github.com/JulioN02/lab-02-idempotency#readme">guía técnica completa en el README del repositorio</a>
+      contiene los requisitos en detalle, la arquitectura, la estructura del repositorio, la evidencia
+      medida y el troubleshooting.
+    </div>
+  </div>
+</section>
+
+<!-- ================= FOOTER ================= -->
+<footer>
+  <div class="wrap">
+    <h2>Sobre el laboratorio</h2>
+    <p>
+      Cada escenario de esta página fue implementado con <b>código real ejecutable</b> y la evidencia
+      se obtuvo mediante <b>ejecución medida</b>: los resultados de la sección 05 no son estimaciones.
+      El recorrido completo es: publicación conceptual en el portafolio → esta explicación general →
+      guía técnica y reproducción en el README.
+    </p>
+    <div class="links">
+      <div class="link">
+        <span class="lab">Repositorio GitHub</span>
+        <a href="https://github.com/JulioN02/lab-02-idempotency">github.com/JulioN02/lab-02-idempotency</a>
+      </div>
+      <div class="link">
+        <span class="lab">Guía técnica y reproducción</span>
+        <a href="https://github.com/JulioN02/lab-02-idempotency#readme">README del repositorio</a>
+      </div>
+      <div class="link">
+        <span class="lab">Explicación general (esta página)</span>
+        <a href="https://julion02.github.io/lab-02-idempotency/">julion02.github.io/lab-02-idempotency</a>
+      </div>
+    </div>
+    <p class="note">LAB-02 · Idempotencia en PostgreSQL — Experimentos: 5 · Sesiones: 8 · Evidencia: real (4/4 tests)</p>
+  </div>
+</footer>
+
+<script>
+/* ================= helpers ================= */
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => [...(root || document).querySelectorAll(sel)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function buildRows(article, rows) {
+  const grid = $(".sim-grid", article);
+  grid.innerHTML = "";
+  rows.forEach((r) => {
+    const el = document.createElement("div");
+    el.className = "r waiting";
+    el.id = r.id;
+    el.innerHTML = `<div class="r-title">${r.title}</div><div class="r-line">·</div>`;
+    grid.appendChild(el);
+  });
+}
+function setRow(article, id, cls, text) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = "r " + cls;
+  $(".r-line", el).textContent = text;
+}
+function setStat(article, sel, val) {
+  const el = $(sel, article);
+  if (el) el.textContent = val;
+}
+function setTxt(article, html) {
+  $(".sim-txt", article).innerHTML = html;
+}
+function setPhase(article, phase, variant) {
+  $$(".cline", article).forEach((l) => l.classList.remove("run", "win", "lose"));
+  if (!phase) return;
+  $$(`.cline[data-phase="${phase}"]`, article).forEach((l) =>
+    l.classList.add(variant || "run")
+  );
+}
+function verdict(article, cls, html) {
+  const v = $(".sol-verdict", article);
+  v.hidden = false;
+  v.className = "sol-verdict " + cls;
+  v.innerHTML = html;
+}
+
+/* ================= sims ================= */
+const solRunners = {
+  /* 1 · NAIVE */
+  "sol-1": async function (article) {
+    buildRows(article, [
+      { id: "r1", title: "Req 1" },
+      { id: "r2", title: "Req 2" },
+    ]);
+    $(".sol-run", article).disabled = true;
+    setTxt(article, "▶ Enviando <b>Request 1</b> (el mismo pedido, amount=100)…");
+    await sleep(350);
+    setRow(article, "r1", "running", "INSERT payments…");
+    setPhase(article, "req1");
+    await sleep(600);
+    setRow(article, "r1", "win", "INSERT → payment #1 · 201");
+    setTxt(article, "Request 2 llega <b>idéntico</b> ~50 ms después…");
+    await sleep(400);
+    setRow(article, "r2", "running", "INSERT payments (de nuevo)…");
+    setPhase(article, "req2");
+    await sleep(600);
+    setRow(article, "r2", "lose", "INSERT → payment #2 ⚠️ · 201");
+    setPhase(article, "both", "lose");
+    setStat(article, ".sim-charges", "2");
+    setStat(article, ".sim-replays", "0");
+    setTxt(article, "Resultado: <b>2 cargos</b> — nada distinguió la copia.");
+    verdict(
+      article,
+      "bad",
+      "❌ DOBLE CARGO — 2 cargos para 1 operación <span class='sub'>El segundo INSERT no tiene forma de saber que ya procesó este pedido, porque no hay ninguna clave que lo identifique.</span>"
+    );
+    const meter = $("#naivePay");
+    if (meter) meter.className = "pay-val bad", (meter.textContent = "2");
+    $(".sol-run", article).disabled = false;
+  },
+
+  /* 2 · IDEMPOTENCY KEY */
+  "sol-2": async function (article) {
+    buildRows(article, [
+      { id: "r1", title: "Req 1 · key = K" },
+      { id: "r2", title: "Req 2 · key = K" },
+    ]);
+    $(".sol-run", article).disabled = true;
+
+    setTxt(article, "▶ Request 1: <b>BEGIN</b> + reservar la clave…");
+    await sleep(300);
+    setRow(article, "r1", "running", "BEGIN");
+    setPhase(article, "begin");
+    await sleep(350);
+    setRow(article, "r1", "running", "INSERT key K (ON CONFLICT DO NOTHING)");
+    setPhase(article, "insert");
+    await sleep(550);
+    setRow(article, "r1", "win", "1 fila → 🔒 GANA la clave");
+    setTxt(article, "Es el ganador → <b>cobra</b> en la misma transacción…");
+    setPhase(article, "charge", "win");
+    await sleep(500);
+    setRow(article, "r1", "win", "INSERT payments → payment #1");
+    setTxt(article, "Guarda la respuesta en la fila y hace COMMIT…");
+    setPhase(article, "store", "win");
+    await sleep(450);
+    setRow(article, "r1", "win", "UPDATE state='processed' · 201");
+    setPhase(article, "commit", "win");
+    await sleep(400);
+    setTxt(article, "▶ Request 2 (misma clave, ~50 ms después):");
+    setRow(article, "r2", "running", "INSERT key K → 0 filas (UNIQUE lo bloqueó)");
+    setPhase(article, "insert", "lose");
+    await sleep(600);
+    setRow(article, "r2", "lose", "0 filas → REPLAY · 201 (body idéntico)");
+    setPhase(article, "replay", "lose");
+    setStat(article, ".sim-charges", "1");
+    setStat(article, ".sim-replays", "1");
+    setTxt(article, "Resultado: <b>1 cargo</b> + 1 replay de la misma respuesta.");
+    verdict(
+      article,
+      "good",
+      "✅ EXACTLY-ONCE — 1 cargo · 1 replay del 201 original <span class='sub'>La UNIQUE devolvió la segunda copia a la fila existente; sin nuevo INSERT en payments.</span>"
+    );
+    const meter = $("#idemPay");
+    if (meter) meter.className = "pay-val ok", (meter.textContent = "1");
+    $(".sol-run", article).disabled = false;
+  },
+
+  /* 3 · CONFLICTO */
+  "sol-3": async function (article) {
+    buildRows(article, [
+      { id: "r1", title: "Req A · key K · $100" },
+      { id: "r2", title: "Req B · key K · $9999" },
+    ]);
+    $(".sol-run", article).disabled = true;
+
+    setTxt(article, "▶ Request A: <b>{ amount: 100 }</b> gana la clave…");
+    await sleep(350);
+    setRow(article, "r1", "running", "INSERT key K (hashA)");
+    setPhase(article, "hash");
+    await sleep(500);
+    setRow(article, "r1", "win", "1 fila → gana · payment #1 · 201");
+    setPhase(article, "store", "win");
+    await sleep(500);
+    setTxt(article, "▶ Request B: MISMA clave K, pero <b>{ amount: 9999 }</b> → 0 filas");
+    setRow(article, "r2", "running", "INSERT → 0 filas · SELECT request_hash");
+    setPhase(article, "compare", "lose");
+    await sleep(600);
+    setRow(article, "r2", "conflict", "hashB ≠ hashA → ROLLBACK · 409");
+    setStat(article, ".sim-charges", "1");
+    setStat(article, ".sim-409", "1");
+    setTxt(article, "Resultado: <b>409 Conflict</b> · el cargo original queda intacto.");
+    verdict(
+      article,
+      "warn",
+      "✅ CONFLICTO DETECTADO — 409 · 1 cargo original intacto <span class='sub'>Misma clave + payload distinto = el cliente reutilizó la clave de otra operación (o un ataque). El servidor no cobra y avisa.</span>"
+    );
+    $(".sol-run", article).disabled = false;
+  },
+
+  /* 4 · CARRERA */
+  "sol-4": async function (article) {
+    buildRows(
+      article,
+      ["S1", "S2", "S3", "S4", "S5"].map((s, i) => ({
+        id: "r" + (i + 1),
+        title: s,
+      }))
+    );
+    $(".sol-run", article).disabled = true;
+
+    setTxt(article, "▶ 5 sesiones lanzan el MISMO POST, MISMA clave, <b>en paralelo</b>…");
+    await sleep(250);
+    setPhase(article, "insert");
+    ["r1", "r2", "r3", "r4", "r5"].forEach((id, i) =>
+      setTimeout(() => setRow(article, id, "running", "INSERT key K (ON CONFLICT)…"), i * 120)
+    );
+    await sleep(900);
+    setTxt(article, "La UNIQUE retiene: <b>1</b> inserta la fila… <b>4</b> quedan bloqueadas esperando el commit del ganador.");
+    setPhase(article, "block");
+    setRow(article, "r1", "win", "🔒 GANA · INSERT payments #1");
+    await sleep(700);
+    setTxt(article, "El ganador cobra, guarda la respuesta y hace COMMIT…");
+    setPhase(article, "commit", "win");
+    await sleep(550);
+    setTxt(article, "Confirmado (COMMIT) → las 4 bloqueadas despiertan y replican el 201…");
+    ["r2", "r3", "r4", "r5"].forEach((id, i) =>
+      setTimeout(() => setRow(article, id, "lose", "REPLAY · 200 · mismo body"), i * 160)
+    );
+    await sleep(350);
+    setPhase(article, "replay", "lose");
+    await sleep(600);
+    setStat(article, ".sim-lanes", "5");
+    setStat(article, ".sim-charges", "1");
+    setStat(article, ".sim-replays", "4");
+    setTxt(article, "Resultado: <b>1 cargo</b> · <b>4 replays</b> — cero doble débito bajo carga.");
+    verdict(
+      article,
+      "good",
+      "✅ CARRERA DETENIDA — 5 en paralelo → 1 cargo · 4 replays idénticos <span class='sub'>La UNIQUE convirtió el cerrojo del ganador en motivo de espera (blocking), no en doble pago: nadie puede duplicar la fila, ni siquiera bajo concurrencia real.</span>"
+    );
+    $(".sol-run", article).disabled = false;
+  },
+
+  /* 5 · CRASH / REINTENTO */
+  "sol-5": async function (article) {
+    buildRows(article, [
+      { id: "r1", title: "Req 1 · key K" },
+      { id: "r2", title: "Req 2 · key K (reintento)" },
+    ]);
+    $(".sol-run", article).disabled = true;
+
+    setTxt(article, "▶ Request 1: reserva la clave y… <b>CRASHEA a mitad del cobro</b>");
+    await sleep(400);
+    setRow(article, "r1", "running", "INSERT key K → state='pending'");
+    setPhase(article, "pending");
+    await sleep(550);
+    setRow(article, "r1", "crash", "💥 crash — sin respuesta. La fila quedó 'pending'");
+    setTxt(article, "La clave quedó <b>pending</b> · el trabajo no se perdió, se retoma…");
+    await sleep(650);
+    setTxt(article, "▶ Request 2 (reintento): se <b>toma</b> la fila pending…");
+    setPhase(article, "claim");
+    setRow(article, "r2", "running", "UPDATE … WHERE state='pending' → 1 fila → dueño");
+    await sleep(600);
+    setRow(article, "r2", "win", "INSERT payments → payment #1 → state='processed' · 201");
+    setPhase(article, "charge", "win");
+    await sleep(450);
+    setStat(article, ".sim-req1", "crash");
+    setStat(article, ".sim-req2", "201");
+    setStat(article, ".sim-charges", "1");
+    setTxt(article, "Resultado: entregado <b>exactamente una vez</b>, ningún cobro doble.");
+    verdict(
+      article,
+      "good",
+      "✅ RETOMADO — el intento 1 (crash) fue retomado por el reintento → 1 cargo · 201 <span class='sub'>La fila 'pending' es el recuerdo de la operación a medio hacer; el claim atómico (UPDATE WHERE state='pending') garantiza que solo un proceso la termina.</span>"
+    );
+    $(".sol-run", article).disabled = false;
+  },
+};
+
+/* ================= bind ================= */
+$$(".solution").forEach((article) => {
+  const btn = $(".sol-run", article);
+  btn.addEventListener("click", () => solRunners[article.id](article));
+});
+
+$$(".tab-btn").forEach((b) =>
+  b.addEventListener("click", () => {
+    const code = b.closest(".sol-code");
+    $$(".tab-btn", code).forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    $$(".code-view", code).forEach((v) => (v.hidden = v.dataset.lang !== b.dataset.lang));
+  })
+);
+
+/* ================= bars (sección 05) ================= */
+const io = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    if (!e.isIntersecting) return;
+    e.target.querySelectorAll(".bar-fill").forEach((f, i) => {
+      const w = f.dataset.w;
+      f.style.width = "0%";
+      setTimeout(() => {
+        f.style.transition = "width 700ms cubic-bezier(.22,.61,.36,1)";
+        f.style.width = w + "%";
+      }, i * 160);
+    });
+    io.unobserve(e.target);
+  });
+}, { threshold: 0.3 });
+const bars = document.getElementById("bars");
+if (bars) io.observe(bars);
+</script>
+</body>
+</html>
