@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<!--
+  LAB-02 · Idempotency in PostgreSQL — Single-file Simulator
+  Scenario 6: FIVE CONCURRENT SESSIONS — same key, same payload, at once.
+  The UNIQUE arbitrates at the PostgreSQL level: 1 registers the key and
+  charges; the other 4 find the operation already exists → replay.
+  Standalone: all CSS/JS inline, no dependencies, no network requests,
+  no external resources, no persistence. Works offline and sandbox-safe.
+  UI language: neutral Spanish. Code comments: English.
+  Result: 1 charge + 4 replays → race stopped, one operation processed.
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LAB-02 · 5 concurrentes → 1 ganador + 4 replays — Simulador</title>
+<style>
+  :root {
+    --bg:#0d1117; --card:#161b22; --card-2:#1c2330;
+    --border:#30363d; --border-soft:#21262d;
+    --text:#e6edf3; --text-dim:#9da7b3; --text-faint:#6e7681;
+    --green:#3fb950; --green-dim:#2ea043;
+    --red:#f85149; --red-dim:#da3633;
+    --yellow:#d29922; --blue:#58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:var(--mono); line-height:1.55; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:640px; margin:0 auto; padding:0 20px; }
+  header { border-bottom:1px solid var(--border-soft); padding:26px 0 20px; }
+  h1 { font-size:21px; font-weight:800; letter-spacing:-.02em; margin-top:4px; }
+  h1 .accent { color:var(--green); }
+  .sub { color:var(--text-dim); margin-top:8px; font-size:13px; }
+  .sub code, .desc code { background:var(--card-2); border:1px solid var(--border-soft); border-radius:4px; padding:1px 5px; font-size:.92em; color:var(--blue); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; margin-top:20px; }
+  .sim-stats { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  .stat { background:var(--card-2); border:1px solid var(--border); border-radius:8px; padding:10px 14px; }
+  .stat .k { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-faint); }
+  .stat .v { font-size:22px; font-weight:800; margin-top:2px; }
+  .stat .v.good { color:var(--green); } .stat .v.bad { color:var(--red); } .stat .v.warn { color:var(--yellow); } .stat .v.info { color:var(--blue); }
+  .stat .note { font-size:11px; color:var(--text-faint); font-weight:400; }
+  .attempt-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:14px; }
+  .cell { aspect-ratio:1; border-radius:8px; background:var(--card-2); border:1px solid var(--border-soft); display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:12px; font-weight:700; color:var(--text-faint); transition:background .18s,border-color .18s,transform .18s; }
+  .cell small { font-size:9px; font-weight:500; color:var(--text-faint); margin-top:3px; text-transform:uppercase; letter-spacing:.06em; }
+  .cell.pending { animation:pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:.5;} 50%{opacity:1;} }
+  .cell.lock,.cell.block,.cell.run,.cell.claim { background:rgba(88,166,255,.15); border-color:var(--blue); color:var(--blue); }
+  .cell.charge { background:rgba(63,185,80,.16); border-color:var(--green-dim); color:var(--green); }
+  .cell.dup,.cell.conflict,.cell.crash { background:rgba(248,81,73,.12); border-color:var(--red-dim); color:var(--red); }
+  .cell.replay,.cell.pend { background:rgba(210,153,34,.15); border-color:var(--yellow); color:var(--yellow); }
+  .sim-status { font-size:12px; min-height:40px; color:var(--text-dim); margin-top:14px; }
+  .btn-play { font-size:12.5px; font-weight:700; cursor:pointer; background:var(--green-dim); color:#fff; border:none; border-radius:8px; padding:9px 18px; transition:filter .15s; margin-top:4px; }
+  .btn-play:hover { filter:brightness(1.12); }
+  .btn-play:disabled { opacity:.5; cursor:not-allowed; }
+  .steps { list-style:none; counter-reset:st; display:flex; gap:8px; margin-top:18px; flex-wrap:wrap; }
+  .steps li { counter-increment:st; position:relative; padding:8px 12px 8px 36px; font-size:11.5px; color:var(--text-dim); background:var(--card-2); border:1px solid var(--border-soft); border-radius:8px; flex:1 1 auto; min-width:150px; transition:border-color .25s,color .25s,background .25s; }
+  .steps li::before { content:counter(st); position:absolute; left:12px; top:50%; transform:translateY(-50%); width:18px; height:18px; border-radius:50%; background:var(--card); border:1px solid var(--border); color:var(--text-faint); font-size:10px; display:flex; align-items:center; justify-content:center; transition:all .25s; }
+  .steps li.active { border-color:var(--blue); color:var(--text); background:rgba(88,166,255,.08); }
+  .steps li.active::before { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .steps li.done { opacity:.75; }
+  .steps li.done::before { background:rgba(63,185,80,.18); border-color:var(--green); color:var(--green); }
+  .table-card { background:#0b0f17; border:1px solid var(--border); border-radius:8px; margin-top:16px; overflow:hidden; }
+  .table-row { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; padding:12px; font-size:11px; }
+  .tk { color:var(--text-faint); font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
+  .tv { color:var(--text-dim); margin-top:2px; font-weight:600; }
+  .tv.done { color:var(--green); }
+  .tv.warn { color:var(--yellow); }
+  .tv.bad { color:var(--red); }
+  .code-card { background:#0b0f17; border:1px solid var(--border); border-radius:8px; margin-top:16px; overflow:hidden; }
+  .code-title { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-faint); padding:8px 12px; border-bottom:1px solid var(--border-soft); background:var(--card-2); }
+  .code { margin:0; padding:12px; font-size:11.5px; line-height:1.6; overflow-x:auto; color:var(--text); }
+  .code .cm { color:var(--text-faint); } .code .v { color:var(--yellow); }
+  .verdict { font-size:13px; padding:10px 14px; border-radius:8px; margin-top:16px; }
+  .verdict.bad { background:rgba(248,81,73,.1); color:var(--red); border:1px solid rgba(248,81,73,.3); }
+  .verdict.good { background:rgba(63,185,80,.1); color:var(--green); border:1px solid rgba(63,185,80,.3); }
+  .verdict.warn { background:rgba(210,153,34,.1); color:var(--yellow); border:1px solid rgba(210,153,34,.3); }
+  footer { color:var(--text-faint); font-size:11px; padding:20px 0 36px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>🏁 5 concurrentes → <span class="accent">CARRERA DETENIDA</span></h1>
+    <p class="sub">
+      <b>0 cargos</b> (1 cargo · 4 replays) — la UNIQUE arbitra la concurrencia.
+    </p>
+  </div>
+</header>
+<div class="wrap">
+  <section class="card">
+    <div class="sim-stats">
+      <div class="stat"><div class="k">En paralelo</div><div class="v info">5</div></div>
+      <div class="stat"><div class="k">Cargos</div><div class="v good st-charges">0</div><div class="note">1 cargo · 4 replays</div></div>
+      <div class="stat"><div class="k">Replays</div><div class="v info st-replays">0</div><div class="note">perdedores de la carrera</div></div>
+    </div>
+    <div class="attempt-grid" id="grid"></div>
+    <div class="sim-status" id="status">Listo. Presiona <b>▶ Correr simulación</b>.</div>
+    <button class="btn-play" id="run">▶ Correr simulación</button>
+    <div class="table-card">
+      <div class="code-title">estado de la fila · idempotency_keys</div>
+      <div class="table-row">
+        <div><div class="tk">key</div><div class="tv" id="t-key">K</div></div>
+        <div><div class="tk">request_hash</div><div class="tv" id="t-hash">—</div></div>
+        <div><div class="tk">state</div><div class="tv" id="t-state">—</div></div>
+        <div><div class="tk">response</div><div class="tv" id="t-resp">—</div></div>
+      </div>
+    </div>
+    <ol class="steps" id="steps">
+      <li>5 × INSERT key K</li>
+      <li>1 gana · 4 replay</li>
+      <li>1 cargo</li>
+    </ol>
+    <div class="code-card">
+      <div class="code-title">SQL del escenario · src/exp-04-concurrent.ts</div>
+      <pre class="code"><span class="cm">-- 5 sesiones hacen EL MISMO INSERT con la misma key (a la vez):</span>
+<span class="tx">INSERT INTO idempotency_keys (key, request_hash)</span>
+<span class="tx">VALUES (K, hash) <span class="v">ON CONFLICT (key) DO NOTHING</span> RETURNING key;</span>
+<span class="cm">-- 1 sesión inserta la fila (ganador) · las otras 4 quedan BLOQUEADAS</span>
+<span class="cm">-- esperando que el ganador COMMITee la fila no visible.</span>
+<span class="tx">-- ganador: INSERT payments #1 + state='processed' → COMMIT;</span>
+<span class="cm">-- perdedores: recién entonces su INSERT → 0 filas → REPLAY del 201.</span></pre>
+    </div>
+    <div class="verdict" id="verdict" hidden></div>
+  </section>
+  <footer>LAB-02 · Idempotencia en PostgreSQL</footer>
+</div>
+<script>
+/* Single-file simulator engine — vanilla ES, in-memory state only. */
+const ATTEMPTS = 5;
+const CELL_TITLES = {
+  pending: "esperando turno",
+  run: "ejecutando INSERT…",
+  block: "bloqueada en el INSERT — espera el COMMIT del ganador",
+  lock: "insertó la fila — ganador",
+  charge: "201 · cargo hecho #1",
+  replay: "replay del 201 (respuesta idéntica)",
+};
+
+/* Scenario 6 — 5 concurrent sessions, same key: UNIQUE arbitrates the race. */
+const anim = {
+  verdictCls: "good",
+  verdictText: "🏁 CARRERA DETENIDA — la UNIQUE arbitra a nivel de PostgreSQL: 1 sesión registra la clave y cobra; las otras 4 encuentran la operación ya registrada y hacen replay del 201. 1 cargo · 4 replays.",
+  steps: [
+    { label: "Disparo — las 5 sesiones lanzan el MISMO POST · MISMA clave K, en paralelo.", delay: 1200, cells: { type: "run", from: 0, to: 4, delay: 220 } },
+    { label: "INSERT key K a la vez → la UNIQUE retiene: S5 inserta la fila → GANA · S1–S4 se bloquean.", delay: 1300, cells: [
+      { type: "block", from: 0, to: 3, delay: 300 },
+      { type: "lock", from: 4, to: 4, delay: 450 },
+    ] },
+    { label: "El ganador cobra payment #1 · guarda la respuesta · state=processed.", delay: 1100, cells: { type: "charge", from: 4, to: 4, delay: 300, add: { charges: 1 } }, table: { hash: { text: "hash", cls: "done" }, state: { text: "processed", cls: "done" }, resp: { text: "201", cls: "done" } } },
+    { label: "COMMIT — libera la clave · las 4 bloqueadas despiertan.", delay: 1000 },
+    { label: "Su INSERT → 0 filas → leen la fila → REPLAY del 201 · body idéntico.", delay: 1200, cells: [
+      { type: "replay", from: 0, to: 0, delay: 200, add: { replays: 1 } },
+      { type: "replay", from: 1, to: 1, delay: 380, add: { replays: 1 } },
+      { type: "replay", from: 2, to: 2, delay: 560, add: { replays: 1 } },
+      { type: "replay", from: 3, to: 3, delay: 740, add: { replays: 1 } },
+    ] },
+    { label: "Resultado — 1 cargo · 4 replays · una única operación procesada.", delay: 1000 },
+  ],
+};
+
+const STATS = [
+  { key: "charges", cls: "good" },
+  { key: "replays", cls: "info" },
+];
+
+const TABLE_FIELDS = { hash: "t-hash", state: "t-state", resp: "t-resp" };
+const renderTable = (t) => {
+  Object.keys(TABLE_FIELDS).forEach((k) => {
+    const el = document.getElementById(TABLE_FIELDS[k]);
+    if (!el) return;
+    const v = (t || {})[k];
+    el.textContent = typeof v === "object" ? v.text : (v || "—");
+    el.className = "tv " + (typeof v === "object" ? (v.cls || "") : "");
+  });
+};
+
+const grid = document.getElementById("grid");
+const runBtn = document.getElementById("run");
+const statusEl = document.getElementById("status");
+const verdict = document.getElementById("verdict");
+const stepsEl = document.getElementById("steps");
+
+const cells = [];
+for (let i = 0; i < ATTEMPTS; i++) {
+  const c = document.createElement("div");
+  c.className = "cell pending";
+  c.title = CELL_TITLES.pending;
+  const label = document.createElement("span");
+  label.textContent = "S" + (i + 1);
+  c.appendChild(label);
+  const tag = document.createElement("small");
+  tag.textContent = "sesión";
+  c.appendChild(tag);
+  grid.appendChild(c);
+  cells.push(c);
+}
+const set = (i, t) => { cells[i].className = "cell " + t; cells[i].title = CELL_TITLES[t]; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const counts = {};
+const statEls = {};
+STATS.forEach((s) => { counts[s.key] = 0; const el = document.querySelector(".st-" + s.key); if (el) statEls[s.key] = el; });
+const updateStats = () => STATS.forEach((s) => {
+  const el = statEls[s.key];
+  if (!el) return;
+  el.textContent = counts[s.key];
+  el.className = "v " + s.cls;
+});
+
+let running = false;
+runBtn.addEventListener("click", async () => {
+  if (running) return;
+  running = true;
+  runBtn.disabled = true;
+  verdict.hidden = true;
+  STATS.forEach((s) => counts[s.key] = 0);
+  cells.forEach((c, i) => set(i, "pending"));
+  [...stepsEl.children].forEach((li) => li.classList.remove("active", "done"));
+  renderTable({ hash: "—", state: "—", resp: "—" });
+  statusEl.textContent = "Comenzando…";
+  updateStats();
+
+  for (let s = 0; s < anim.steps.length; s++) {
+    const step = anim.steps[s];
+    const li = stepsEl.children[s];
+    statusEl.textContent = step.label;
+    if (li) li.classList.add("active");
+    await sleep(step.delay);
+    if (li) { li.classList.remove("active"); li.classList.add("done"); }
+    if (step.table) renderTable(step.table);
+    const specs = Array.isArray(step.cells) ? step.cells : step.cells ? [step.cells] : [];
+    specs.forEach((sp) => {
+      for (let i = sp.from; i <= sp.to; i++) {
+        setTimeout(() => {
+          set(i, sp.type);
+          if (sp.add) Object.keys(sp.add).forEach((k) => counts[k] = (counts[k] || 0) + sp.add[k]);
+          updateStats();
+        }, sp.delay ?? 120);
+      }
+    });
+  }
+  await sleep(500);
+  statusEl.textContent = "Listo. Presiona ▶ para repetir.";
+  verdict.textContent = anim.verdictText;
+  verdict.className = "verdict " + anim.verdictCls;
+  verdict.hidden = false;
+  running = false;
+  runBtn.disabled = false;
+});
+</script>
+</body>
+</html>

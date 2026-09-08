@@ -692,11 +692,13 @@
     <span class="tag">● Laboratorio de Ingeniería · Temporada 1</span>
     <h1>LAB-02 · <span class="accent">Idempotencia</span> en PostgreSQL</h1>
     <p class="sub">
-      Un cliente toca "Pagar" una vez pero la operación llega dos veces: doble clic, reintento de la
-      red o un webhook duplicado. Este dashboard narra el laboratorio completo: el <b>doble cargo</b>
-      sin protección (🧨), la <b>Idempotency-Key</b> que lo vuelve un único cargo (🔑), la constraint
-      <b>UNIQUE</b> como <b>árbitro</b>, y las 3 <b>situaciones a tener en cuenta</b> (conflicto 409,
-      carrera de 5 sesiones, crash + reintento) — cada una con código real y una simulación que corre a la par.
+      Un cliente toca <b>"Pagar"</b> una sola vez, pero la misma operación llega al servidor varias
+      veces: un doble clic con la red lenta, un reintento automático de HTTP o un webhook de pagos que
+      entrega dos veces la misma notificación. Este dashboard narra el laboratorio completo: el
+      <b>doble cargo</b> sin protección (🧨), la <b>Idempotency-Key</b> que lo vuelve un único cargo
+      (🔑), la restricción <b>UNIQUE</b> como <b>árbitro</b>, y las <b>situaciones cubiertas</b>
+      (conflicto 409, carrera de 5 sesiones, crash + reintento) — cada una con código real y una
+      simulación que corre a la par.
     </p>
     <div class="banner">
       <span class="banner-icon">📌</span>
@@ -907,15 +909,16 @@
       <div class="sol-verdict bad" hidden></div>
 
       <div class="callout">
-        El problema de fondo: el servidor <b>no puede distinguir "una segunda operación legítima" de
-        "un reintento de la misma operación"</b>. Los dos pedidos de <code>$100</code> separados por
-        50 ms <b>parecen dos compras distintas</b> — sin una clave que identifique el "yo ya conozco
-        esto", cada copia se procesa como operación nueva.
+        El problema de fondo no es el código: es que <b>el servidor no puede distinguir un reintento
+        de una compra nueva</b>. Dos pedidos de <code>$100</code> separados por 50 ms parecen dos
+        compras distintas y no hay nada en el payload que delate la intención — sin una clave que
+        identifique "esto ya lo conozco", cada copia se procesa como operación nueva.
       </div>
       <div class="insight">
         <div class="insight-tag">Definición</div>
-        El principio de <b>idempotencia</b> dice que una operación es idempotente si al ejecutarla
-        <b>una o mil veces</b> produce <b>el mismo y único resultado final</b>.
+        Una operación es <b>idempotente</b> si ejecutarla una vez o mil veces produce <b>el mismo
+        resultado final</b>. En términos matemáticos: <code>f(f(x)) = f(x)</code> — aplicar la
+        función sobre su propio resultado no cambia nada.
       </div>
     </article>
   </div>
@@ -933,11 +936,11 @@
     </p>
     <div class="insight">
       <div class="insight-tag">💡 La clave es del cliente</div>
-      <b>"La clave es del cliente: es el único que sabe que el request es el mismo"</b> en los dos
-      intentos. El servidor no puede adivinar esto solo mirando el payload — solo puede reconocer la
-      <b>clave</b>, que va atada a la <b>intención de negocio</b> (un pedido, una operación). Un doble
-      clic, un retry HTTP o un webhook duplicado de la misma compra reutilizan la misma intención →
-      <b>la misma clave</b>.
+      La clave es del cliente, y esto es deliberado: <b>solo el cliente sabe que el request es el
+      mismo</b>. El servidor no puede adivinarlo mirando el payload; solo puede <b>reconocer</b> la
+      clave, que va atada a la <b>intención de negocio</b> (un pedido, una operación), no a la
+      latencia. Un doble clic, un retry HTTP o un webhook duplicado de la misma compra reutilizan la
+      misma intención → <b>la misma clave</b>.
     </div>
 
     <!-- ══════════ EXP 2 · KEY+UNIQUE (el patrón base) ══════════ -->
@@ -1033,8 +1036,9 @@
     <div class="insight">
       <div class="insight-tag">⚠️ No leer para decidir</div>
       La restricción tiene que venir <b>desde la base, no desde el código de la aplicación</b>. El
-      <code>UNIQUE</code> decide <b>en fila espejo</b> (insertar o bloquear) dentro de la base y en la
-      <b>misma transacción que cobra el pago</b> — la aplicación no necesita locks ni timers.
+      <code>UNIQUE</code> decide <b>a nivel de fila</b> (insertar o bloquear) dentro de la base y en la
+      <b>misma transacción que cobra el pago</b> — la aplicación no decide nada: <b>la base decide</b>,
+      sin locks manuales ni timers.
     </div>
 
     <div class="arbiter-grid" style="margin-top:22px">
@@ -1276,8 +1280,8 @@ RETURNING key;</pre>
             <div class="cline" data-phase="charge"><span class="ln">7</span><span class="cm">-- rowCount=1 → SOY EL DUEÑO → cobra #1 + state='processed' → 201</span></div>
           </div>
           <div class="code-view" data-lang="ts" hidden>
-            <div class="cline" data-phase="pending"><span class="ln">1</span><span class="cm">// request 1 → crash: escribís la intención 'pending' y COMMIT,</span></div>
-            <div class="cline" data-phase="pending"><span class="ln">2</span><span class="cm">// pero "morís" ANTES de cobrar (el cargo nunca se hizo).</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">1</span><span class="cm">// request 1 → crash: escribes la intención 'pending' y COMMIT,</span></div>
+            <div class="cline" data-phase="pending"><span class="ln">2</span><span class="cm">// pero "mueres" ANTES de cobrar (el cargo nunca se hizo).</span></div>
             <div class="cline" data-phase="pending"><span class="ln">3</span><span class="tx">await c1.query(</span></div>
             <div class="cline" data-phase="pending"><span class="ln">4</span><span class="tx">  "INSERT INTO idempotency_keys (key, request_hash, state)" +</span></div>
             <div class="cline" data-phase="pending"><span class="ln">5</span><span class="tx">  " VALUES ($1, $2, 'pending')", [KEY, hash]);</span></div>
@@ -1454,8 +1458,8 @@ RETURNING key;</pre>
       <div class="takeaway">
         <div class="icon">💡</div>
         <h4>Por qué funciona</h4>
-        <p>El árbitro es la <b>constraint UNIQUE</b> de <code>idempotency_keys</code> porque decide en
-        <b>fila espejo</b> (insertar o bloquear) dentro de la base y en la <b>misma transacción</b>
+        <p>El árbitro es la <b>constraint UNIQUE</b> de <code>idempotency_keys</code> porque decide
+        <b>a nivel de fila</b> (insertar o bloquear) dentro de la base y en la <b>misma transacción</b>
         que cobra el pago. La capa de aplicación no necesita locks ni timers — la exclusión es
         atómica y a prueba de carreras.</p>
       </div>
