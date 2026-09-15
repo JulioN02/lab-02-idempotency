@@ -27,8 +27,8 @@ async function waitForServer(maxAttempts = 10, delayMs = 500): Promise<void> {
     } catch (err) {
       if (i === maxAttempts - 1) {
         console.error("No se pudo conectar al servidor PostgreSQL.");
-        console.error("  → ¿Docker está corriendo? Ejecutá: docker compose up -d --wait");
-        console.error("  → ¿O querés usar el PostgreSQL local? Exportá las variables");
+        console.error("  → ¿Docker está corriendo? Ejecuta: docker compose up -d --wait");
+        console.error("  → ¿O quieres usar el PostgreSQL local? Exporta las variables");
         console.error("    LAB_PGHOST / LAB_PGPORT / LAB_PGUSER (ver README.md).");
         console.error(`  Detalle: ${(err as Error).message}`);
         process.exit(1);
